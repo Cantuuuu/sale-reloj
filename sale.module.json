@@ -1,18 +1,27 @@
 {
   "$schema": "./kit/contract/schemas/manifest.schema.json",
   "contract": "1",
-  "id": "propina",
-  "name": "Propina",
-  "description": "Tus clientes eligen cuánta propina dejar antes de pagar su cuenta.",
+  "id": "reloj",
+  "name": "Cobro por tiempo",
+  "description": "Controla el tiempo por mesa y calcula cuánto cobrar por él.",
   "icon": "/icon.png",
-  "website": "https://github.com/sale-mx/sale-modulo",
-  "keywords": ["propina", "propinas", "meseros", "servicio", "cuenta"],
-  "business_types": ["restaurants", "beauty", "services"],
+  "website": "https://github.com/Cantuuuu/sale-reloj",
+  "keywords": [
+    "mesas",
+    "cobro por tiempo",
+    "por hora",
+    "billar",
+    "cibercafé",
+    "ludoteca",
+    "renta por hora"
+  ],
+  "business_types": ["services", "sports", "events"],
   "screens": { "customer": "/", "team": "/team", "merchant": "/settings" },
   "events": { "path": "/events" },
   "stores": [
-    "Los porcentajes que ofrece cada comercio",
-    "Cuenta y propina de cada pago, sin datos de quien pagó"
+    "Mesas y su estado, separadas por comercio",
+    "Tarifa por hora y sus reglas",
+    "Turnos con la tarifa copiada al iniciar, sin datos de quien paga"
   ],
   "external_services": []
 }

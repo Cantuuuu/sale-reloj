@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="es-MX">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mesas</title>
+    <link rel="stylesheet" href="ui/sale.css" />
+    <script type="module" src="settings.js"></script>
+  </head>
+  <body class="full merchant" data-sale-origin="{{.SaleOrigin}}">
+    <main class="stack">
+      <header class="stack">
+        <h1>Controla tus mesas</h1>
+        <p class="muted">Agrega mesas y configura cuánto cuesta el tiempo.</p>
+      </header>
+      <p id="problem" class="problem" role="alert" hidden></p>
+      <button id="retry" type="button" hidden>Intentar otra vez</button>
+      <div class="columns">
+        <section class="stack">
+          <h2>Mesas</h2>
+          <form id="table-form" class="stack">
+            <label>
+              Nombre de la mesa
+              <input name="name" autocomplete="off" maxlength="30" required />
+            </label>
+            <button class="primary" type="submit">Agregar mesa</button>
+          </form>
+          <p class="muted">Puedes tener hasta 50 mesas activas.</p>
+          <ul id="table-list" class="stack" aria-label="Mesas" aria-busy="true"></ul>
+        </section>
+        <section class="stack">
+          <h2>Tarifa</h2>
+          <form id="rate-form" class="stack" aria-busy="true">
+            <label>
+              Precio por hora en pesos
+              <input name="hour" type="number" min="1" max="5000" step="0.01" required />
+            </label>
+            <label>
+              Fracción en minutos
+              <select name="fraction">
+                <option value="1">1 minuto</option>
+                <option value="5">5 minutos</option>
+                <option value="10">10 minutos</option>
+                <option value="15">15 minutos</option>
+                <option value="30">30 minutos</option>
+                <option value="60">60 minutos</option>
+              </select>
+            </label>
+            <label>
+              Tolerancia en minutos
+              <input name="tolerance" type="number" min="0" max="59" step="1" value="0" required />
+            </label>
+            <label>
+              Mínimo en pesos
+              <input name="minimum" type="number" min="0" max="5000" step="0.01" value="0" required />
+            </label>
+            <button class="primary" type="submit">Guardar tarifa</button>
+          </form>
+          <p id="rate-saved" class="muted" role="status" hidden>Tarifa guardada.</p>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>

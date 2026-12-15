@@ -1,0 +1,160 @@
+package reloj
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+
+	"github.com/google/uuid"
+
+	"modulo/kit/sale"
+)
+
+func (s *Service) Routes(mux *http.ServeMux) {
+	s.registerScreens(mux)
+	mux.HandleFunc("GET /tables", s.publicTables)
+	mux.HandleFunc("GET /settings/tables", s.sale.AsMerchant(s.log, s.readTables))
+	mux.HandleFunc("POST /settings/tables", s.sale.AsMerchant(s.log, s.addTable))
+	mux.HandleFunc("PUT /settings/tables/{id}", s.sale.AsMerchant(s.log, s.updateTable))
+	mux.HandleFunc("POST /settings/tables/{id}/start", s.sale.AsMerchant(s.log, s.startTable))
+	mux.HandleFunc("GET /settings/rate", s.sale.AsMerchant(s.log, s.readRate))
+	mux.HandleFunc("PUT /settings/rate", s.sale.AsMerchant(s.log, s.saveRate))
+	mux.HandleFunc("POST /settings/sessions/{id}/cancel", s.sale.AsMerchant(s.log, s.cancelSession))
+	mux.HandleFunc("GET /{script}", s.serveScript)
+}
+
+func (s *Service) publicTables(w http.ResponseWriter, r *http.Request) {
+	install, err := sale.InstallID(r)
+	if err != nil {
+		sale.ReplyError(w, http.StatusBadRequest, "No encontramos este comercio.")
+		return
+	}
+	tables, err := s.Tables(r.Context(), install, true)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	sale.Reply(w, http.StatusOK, tables)
+}
+
+func (s *Service) readTables(w http.ResponseWriter, r *http.Request, merchant sale.Merchant) {
+	tables, err := s.Tables(r.Context(), merchant.InstallID, false)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	sale.Reply(w, http.StatusOK, tables)
+}
+
+func (s *Service) addTable(w http.ResponseWriter, r *http.Request, merchant sale.Merchant) {
+	var in struct {
+		Name string `json:"name"`
+	}
+	if !sale.ReadJSON(w, r, &in) {
+		return
+	}
+	id, err := s.AddTable(r.Context(), merchant.InstallID, in.Name)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	sale.Reply(w, http.StatusCreated, map[string]uuid.UUID{"id": id})
+}
+
+func (s *Service) updateTable(w http.ResponseWriter, r *http.Request, merchant sale.Merchant) {
+	id, err := parseID(r.PathValue("id"))
+	if err != nil {
+		sale.ReplyError(w, http.StatusBadRequest, "No encontramos esa mesa.")
+		return
+	}
+	var in struct {
+		Name   *string `json:"name"`
+		Active *bool   `json:"active"`
+	}
+	if !sale.ReadJSON(w, r, &in) {
+		return
+	}
+	if err := s.UpdateTable(r.Context(), merchant.InstallID, id, in.Name, in.Active); err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Service) startTable(w http.ResponseWriter, r *http.Request, merchant sale.Merchant) {
+	id, err := parseID(r.PathValue("id"))
+	if err != nil {
+		sale.ReplyError(w, http.StatusBadRequest, "No encontramos esa mesa.")
+		return
+	}
+	session, err := s.Start(r.Context(), merchant.InstallID, id)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	sale.Reply(w, http.StatusCreated, map[string]uuid.UUID{"id": session})
+}
+
+func (s *Service) cancelSession(w http.ResponseWriter, r *http.Request, merchant sale.Merchant) {
+	id, err := parseID(r.PathValue("id"))
+	if err != nil {
+		sale.ReplyError(w, http.StatusBadRequest, "No encontramos ese turno.")
+		return
+	}
+	if err := s.Cancel(r.Context(), merchant.InstallID, id); err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Service) readRate(w http.ResponseWriter, r *http.Request, merchant sale.Merchant) {
+	rate, err := s.Rate(r.Context(), merchant.InstallID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	sale.Reply(w, http.StatusOK, rate)
+}
+
+func (s *Service) saveRate(w http.ResponseWriter, r *http.Request, merchant sale.Merchant) {
+	var in Rate
+	if !sale.ReadJSON(w, r, &in) {
+		return
+	}
+	if err := s.SetRate(r.Context(), merchant.InstallID, in); err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Service) fail(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, ErrInvalidTable):
+		sale.ReplyError(w, http.StatusBadRequest, "Escribe un nombre de mesa de 1 a 30 caracteres.")
+	case errors.Is(err, ErrInvalidRate):
+		sale.ReplyError(w, http.StatusBadRequest, "Revisa la tarifa y sus límites.")
+	case errors.Is(err, ErrNotFound):
+		sale.ReplyError(w, http.StatusNotFound, "No encontramos esa mesa o turno.")
+	case errors.Is(err, ErrTableLimit):
+		sale.ReplyError(w, http.StatusConflict, "Ya tienes 50 mesas activas.")
+	case errors.Is(err, ErrDuplicate):
+		sale.ReplyError(w, http.StatusConflict, "Ya hay una mesa activa con ese nombre.")
+	case errors.Is(err, ErrRunning):
+		sale.ReplyError(w, http.StatusConflict, "La mesa está corriendo y no se puede cambiar.")
+	case errors.Is(err, ErrInactive):
+		sale.ReplyError(w, http.StatusConflict, "Activa la mesa antes de iniciar el reloj.")
+	default:
+		s.log.Error("configurar el reloj", "error", err)
+		sale.ReplyError(w, http.StatusInternalServerError, "Algo falló. Intenta otra vez.")
+	}
+}
+
+func parseID(value string) (uuid.UUID, error) {
+	id, err := uuid.Parse(value)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("invalid id: %w", err)
+	}
+	return id, nil
+}
