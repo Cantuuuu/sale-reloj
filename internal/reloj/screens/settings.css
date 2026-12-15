@@ -1,0 +1,14 @@
+.date-navigation {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.date-navigation button {
+  flex: 0 0 44px;
+  width: 44px;
+  padding: 0;
+}
+.date-navigation time {
+  flex: 1;
+  text-align: center;
+}

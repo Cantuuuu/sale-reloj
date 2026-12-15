@@ -2,11 +2,12 @@
 
 Lo propio de este repositorio que las skills `dev-*` necesitan saber. `dev-sync-skills` lo mantiene al día. Si algo aquí no coincide con el repositorio, gana el repositorio: corrige esta hoja.
 
-Last synced: 2026-12-13 (plantilla inicial)
+Last synced: 2026-12-15 (cobros, efectivo, resumen diario y pantallas de Reloj)
 
 ## 1. Estructura
 
 Un solo repositorio. `scratch/` guarda planes y notas, fuera de Git. Guía general: `CLAUDE.md`.
+`internal/reloj/` sustituye al ejemplo de Propina; `docs/capturas/` guarda las imágenes del README.
 `kit/` y las skills que lista `SKILLS` en el `Makefile` vienen de la plantilla oficial y **no se editan**: `make kit` y la acción diaria los reemplazan.
 
 ## 2. Tecnología
@@ -25,6 +26,7 @@ Un solo repositorio. `scratch/` guarda planes y notas, fuera de Git. Guía gener
 | Pruebas | `make test` |
 | Contrato con SALE | `make conforme`, con `make dev` corriendo |
 | Flujo completo | `make e2e` |
+| Capturas del README | `make capturas`, con `make dev` corriendo |
 | Dependencias | `make audit` |
 
 ## 4. Git
@@ -50,7 +52,9 @@ Sin formato fijo.
 - **Identidad del comercio:** solo la da SALE con el pase (`Client.AsMerchant`). El `install_id` de la dirección no prueba nada.
 - **Propiedad:** toda consulta va acotada a una `install_id`.
 - **Dinero:** el servidor calcula en centavos; el módulo nunca cobra ni elige a quién.
+- **Reloj:** `/tables` y las propuestas de cliente/equipo son públicas; las rutas privadas `/settings/*` usan `AsMerchant`. El efectivo es una anotación del dueño, no un pago confirmado por SALE.
 - **Eventos:** firma revisada, repetidos descartados, en una transacción.
+- **Resumen:** los días usan `America/Mexico_City`; los pagos extra quedan fuera de `sale_cents` y aparecen como aviso.
 - **Datos personales:** ninguno de quien paga. `payer_ref` se borra con `payer.forgotten`.
 
 ## 9. Fallas propias de este proyecto
@@ -63,6 +67,10 @@ Revisa las filas que toque tu cambio mientras escribes el código, y agrega aqu�
 |---|---|
 | Usar el total que manda el navegador | El navegador manda qué se pide; el servidor calcula cuánto |
 | Pesos con decimales en el servidor o la base | Centavos enteros. Se dan formato solo al enseñarlos |
+| Mantener un tx abierto mientras SALE valida una propuesta por red | Lee sin tx; después de `sale.Propose`, abre tx, bloquea y revalida antes de guardar |
+| Cerrar efectivo con el importe que mandó el navegador | Recalcula con `now()` y la tarifa copiada; si cambió, responde 409 y pide confirmar el total nuevo |
+| Contar como normal un pago recibido después del cierre | Marca el cobro `extra`, exclúyelo de `sale_cents` y muéstralo en el resumen |
+| Calcular el resumen diario en UTC | Usa el inicio local inclusivo y la siguiente medianoche de CDMX exclusiva |
 | Dar por pagado algo porque la pantalla mandó `sale:proposal` | Solo `payment.paid` prueba un pago |
 | Usar `amount_cents` del evento como el total del pedido | Con una cuenta de prueba se cobra menos: el total es el que guardaste al proponer |
 | Repetir una propuesta a ciegas tras un error de red | Que la persona lo intente otra vez |
@@ -111,6 +119,7 @@ Revisa las filas que toque tu cambio mientras escribes el código, y agrega aqu�
 | Falla | Lo correcto |
 |---|---|
 | Probar el contrato solo contra un doble tuyo | `make conforme` y `make e2e` usan SALE de verdad |
+| Probar una ruta sin pase después de `SignIn` con el doble de SALE | `saletest.Core` conserva el último comercio; llama `SignIn(nil)` antes de la solicitud sin pase |
 | Una prueba que sigue verde si quitas el cambio | Quítalo y compruébalo, sobre todo en permisos |
 
 ### 7. Ficha y registro
@@ -123,4 +132,4 @@ Revisa las filas que toque tu cambio mientras escribes el código, y agrega aqu�
 
 ## 10. Pantallas
 
-En `internal/*/screens/`, con los estilos de `kit/sale/ui/sale.css`.
+`internal/reloj/screens/` sirve cliente (`/`), equipo (`/team`) y comercio (`/settings`), con estilos de `kit/sale/ui/sale.css` y navegación local en `settings.css`.

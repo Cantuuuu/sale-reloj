@@ -132,10 +132,11 @@ func (s *Service) MarkPaid(ctx context.Context, tx pgx.Tx, paid sale.Payment) er
 	if paid.PaymentID == uuid.Nil {
 		return errors.New("payment has no payment id")
 	}
+	extra := sessionStatus != "running"
 	if _, err := tx.Exec(ctx, `
-		UPDATE charges SET payment_id = $3, paid_at = $4
+		UPDATE charges SET payment_id = $3, paid_at = $4, extra = $5
 		WHERE install_id = $1 AND id = $2 AND payment_id IS NULL`,
-		paid.InstallID, chargeID, paid.PaymentID, paid.PaidAt); err != nil {
+		paid.InstallID, chargeID, paid.PaymentID, paid.PaidAt, extra); err != nil {
 		return fmt.Errorf("mark time charge paid: %w", err)
 	}
 

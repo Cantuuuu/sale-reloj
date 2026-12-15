@@ -37,12 +37,12 @@ func (s *Service) publicScreen(w http.ResponseWriter, r *http.Request, name, ori
 	sale.Render(w, s.log, pages, name, origin, nil)
 }
 
-func (s *Service) serveScript(w http.ResponseWriter, r *http.Request) {
-	switch r.PathValue("script") {
-	case "settings.js", "running.js":
+func (s *Service) serveAsset(w http.ResponseWriter, r *http.Request) {
+	switch r.PathValue("asset") {
+	case "settings.js", "running.js", "settings.css":
 	default:
 		http.NotFound(w, r)
 		return
 	}
-	http.ServeFileFS(w, r, files, "screens/"+r.PathValue("script"))
+	http.ServeFileFS(w, r, files, "screens/"+r.PathValue("asset"))
 }
