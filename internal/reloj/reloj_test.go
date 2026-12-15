@@ -2,6 +2,7 @@ package reloj_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -482,6 +483,71 @@ func TestChargeProposalRequiresOwnedRunningSession(t *testing.T) {
 	}
 	if got := len(m.core.Proposals()); got != 0 {
 		t.Errorf("sesión detenida creó %d propuestas", got)
+	}
+}
+
+func TestRejectedChargeProposalReleasesConnectionAndLeavesNoCharge(t *testing.T) {
+	m := newModule(t)
+	install := uuid.New()
+	table := addTable(t, m, install, "Mesa 1")
+	session := startTable(t, m, install, table)
+
+	proposalStarted := make(chan struct{})
+	releaseProposal := make(chan struct{})
+	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(proposalStarted)
+		<-releaseProposal
+		sale.Reply(w, http.StatusConflict, map[string]any{
+			"error": map[string]string{"code": "rejected", "message": "Pase vencido."},
+		})
+	}))
+	defer core.Close()
+	client, err := sale.NewClient(core.URL, "reloj", saletest.Secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	config := m.db.Config().Copy()
+	config.MaxConns = 1
+	db, err := pgxpool.NewWithConfig(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(db.Close)
+	service := reloj.New(db, client, sale.Origins{}, slog.Default())
+	proposalResult := make(chan error, 1)
+	go func() {
+		_, err := service.ProposeCharge(t.Context(), "expired", install, session, "customer")
+		proposalResult <- err
+	}()
+
+	select {
+	case <-proposalStarted:
+	case <-time.After(10 * time.Second):
+		t.Fatal("SALE proposal request did not start")
+	}
+
+	queryCtx, cancel := context.WithTimeout(t.Context(), time.Second)
+	var one int
+	queryErr := db.QueryRow(queryCtx, `SELECT 1`).Scan(&one)
+	cancel()
+	close(releaseProposal)
+	proposalErr := <-proposalResult
+	if queryErr != nil {
+		t.Errorf("database connection was held while SALE checked the pass: %v", queryErr)
+	}
+	if proposalErr == nil {
+		t.Error("expected SALE to reject the expired pass")
+	}
+
+	var charges int
+	if err := m.db.QueryRow(t.Context(), `
+		SELECT count(*) FROM charges WHERE install_id = $1 AND session_id = $2`,
+		install, session).Scan(&charges); err != nil {
+		t.Fatal(err)
+	}
+	if charges != 0 {
+		t.Errorf("rejected proposal left %d charges", charges)
 	}
 }
 

@@ -21,16 +21,10 @@ func (s *Service) ProposeCharge(ctx context.Context, pass string, install, sessi
 		return "", ErrInvalidTable
 	}
 
-	tx, err := s.db.Begin(ctx)
-	if err != nil {
-		return "", fmt.Errorf("begin time charge: %w", err)
-	}
-	defer tx.Rollback(ctx)
-
 	var tableName, status string
 	var startedAt, endedAt time.Time
 	var rate Rate
-	err = tx.QueryRow(ctx, `
+	err := s.db.QueryRow(ctx, `
 		SELECT t.name, s.status, s.started_at, s.hour_cents, s.fraction_minutes,
 		       s.tolerance_minutes, s.minimum_cents, now()
 		FROM sessions s
@@ -62,6 +56,13 @@ func (s *Service) ProposeCharge(ctx context.Context, pass string, install, sessi
 	if err != nil {
 		return "", err
 	}
+
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return "", fmt.Errorf("begin time charge confirmation: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
 	var currentStatus string
 	err = tx.QueryRow(ctx, `
 		SELECT status FROM sessions
