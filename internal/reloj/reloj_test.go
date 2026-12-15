@@ -1,6 +1,7 @@
 package reloj_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -9,8 +10,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"modulo/internal/reloj"
@@ -22,6 +25,8 @@ import (
 type module struct {
 	core   *saletest.Core
 	db     *pgxpool.Pool
+	clock  *reloj.Service
+	logs   *bytes.Buffer
 	routes http.Handler
 }
 
@@ -33,10 +38,12 @@ func newModule(t *testing.T) module {
 		Team:     "https://cobros.example",
 		Merchant: "https://negocio.example",
 	}
-	clock := reloj.New(db, core.Client(t, "reloj"), origins, slog.New(slog.DiscardHandler))
+	logs := &bytes.Buffer{}
+	log := slog.New(slog.NewJSONHandler(logs, nil))
+	clock := reloj.New(db, core.Client(t, "reloj"), origins, log)
 	routes := http.NewServeMux()
 	clock.Routes(routes)
-	return module{core: core, db: db, routes: routes}
+	return module{core: core, db: db, clock: clock, logs: logs, routes: routes}
 }
 
 func (m module) do(method, path, body string) *httptest.ResponseRecorder {
@@ -93,6 +100,53 @@ func startTable(t *testing.T, m module, install, table uuid.UUID) uuid.UUID {
 		t.Fatalf("id de sesión inválido: %s (%v)", w.Body, err)
 	}
 	return out.ID
+}
+
+func (m module) receiver(t *testing.T) http.Handler {
+	t.Helper()
+	receiver, err := sale.Receiver(m.db, slog.New(slog.NewJSONHandler(m.logs, nil)), "reloj",
+		saletest.Secret, sale.Handlers{sale.PaymentPaid: m.clock.MarkPaid})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return receiver
+}
+
+func sessionChargePath(source string, session, install uuid.UUID) string {
+	path := fmt.Sprintf("/sessions/%s/charge", session)
+	if source == "team" {
+		path = fmt.Sprintf("/team/sessions/%s/charge", session)
+	}
+	return path + "?install_id=" + install.String()
+}
+
+func proposeSessionCharge(t *testing.T, m module, source string, session, install uuid.UUID) uuid.UUID {
+	t.Helper()
+	before := len(m.core.Proposals())
+	w := m.do(http.MethodPost, sessionChargePath(source, session, install), "")
+	if w.Code != http.StatusCreated {
+		t.Fatalf("proponer cobro %s: %d %s", source, w.Code, w.Body)
+	}
+	proposals := m.core.Proposals()
+	if len(proposals) != before+1 {
+		t.Fatalf("SALE recibió %d propuestas nuevas; quería 1", len(proposals)-before)
+	}
+	id, err := uuid.Parse(proposals[before].Metadata["charge_id"])
+	if err != nil {
+		t.Fatalf("charge_id inválido: %v", err)
+	}
+	return id
+}
+
+func sendPaid(t *testing.T, m module, install, charge, payment uuid.UUID, eventID string) int {
+	t.Helper()
+	proposal := sale.Payment{
+		InstallID:   install,
+		PaymentID:   payment,
+		AmountCents: 1,
+		Metadata:    map[string]string{"charge_id": charge.String()},
+	}
+	return saletest.SendEvent(t, m.receiver(t), eventID, sale.PaymentPaid, proposal)
 }
 
 func TestCalculateTotalUsesToleranceFractionsMinimumAndRounding(t *testing.T) {
@@ -331,16 +385,283 @@ func TestPublicTableListIncludesServerClockAndOnlyActiveTables(t *testing.T) {
 	}
 }
 
-func TestCustomerAndTeamScreensRemainPlaceholders(t *testing.T) {
+func TestCustomerAndTeamScreensShowRunningTableFlows(t *testing.T) {
 	m := newModule(t)
 	install := uuid.New()
-	for _, path := range []string{"/?install_id=" + install.String(), "/team?install_id=" + install.String()} {
+	for _, test := range []struct {
+		path    string
+		heading string
+		script  string
+	}{
+		{"/?install_id=" + install.String(), "Elige tu mesa", "data-charge-source=\"customer\""},
+		{"/team?install_id=" + install.String(), "Mesas corriendo", "data-charge-source=\"team\""},
+	} {
+		path := test.path
 		w := m.do(http.MethodGet, path, "")
-		if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "sale:ready") {
-			t.Errorf("%s no es un placeholder: %d %s", path, w.Code, w.Body)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), test.heading) ||
+			!strings.Contains(w.Body.String(), test.script) || !strings.Contains(w.Body.String(), "running.js") ||
+			!strings.Contains(w.Body.String(), "data-sale-origin") ||
+			!strings.Contains(w.Body.String(), "Cargando mesas…") {
+			t.Errorf("%s no muestra la pantalla: %d %s", path, w.Code, w.Body)
 		}
-		if strings.HasPrefix(path, "/?") && strings.Contains(w.Body.String(), "Cobro por tiempo") {
-			t.Errorf("%s repite la marca del módulo: %d %s", path, w.Code, w.Body)
+		if strings.Contains(w.Body.String(), "Próximamente") || strings.Contains(w.Body.String(), "Esta pantalla estará disponible pronto.") {
+			t.Errorf("%s sigue siendo placeholder: %d %s", path, w.Code, w.Body)
 		}
+	}
+}
+
+func TestChargeProposalSnapshotsSessionAndTruncatesConcept(t *testing.T) {
+	m := newModule(t)
+	install := uuid.New()
+	table := addTable(t, m, install, strings.Repeat("ñ", 30))
+	saveRate(t, m, install, reloj.Rate{HourCents: 6000, FractionMinutes: 15})
+	session := startTable(t, m, install, table)
+	saveRate(t, m, install, reloj.Rate{HourCents: 12000, FractionMinutes: 10})
+	if _, err := m.db.Exec(t.Context(), `
+		UPDATE sessions SET started_at = now() - interval '2 hours 5 minutes 1 second'
+		WHERE install_id = $1 AND id = $2`, install, session); err != nil {
+		t.Fatal(err)
+	}
+
+	charge := proposeSessionCharge(t, m, "team", session, install)
+	proposal := m.core.Proposals()[0]
+	if proposal.AmountCents != 13_500 {
+		t.Errorf("proposed %d cents, want 13500", proposal.AmountCents)
+	}
+	if got := utf8.RuneCountInString(proposal.Concept); got > 40 {
+		t.Errorf("concept has %d runes: %q", got, proposal.Concept)
+	}
+	if !strings.HasSuffix(proposal.Concept, " · 2 h 06 min") ||
+		!strings.HasPrefix(proposal.Concept, strings.Repeat("ñ", 27)) {
+		t.Errorf("concept = %q, want truncated table and 2 h 06 min", proposal.Concept)
+	}
+
+	var gotSession uuid.UUID
+	var source string
+	var endedAt time.Time
+	var minutes, fractions, total int64
+	if err := m.db.QueryRow(t.Context(), `
+		SELECT session_id, source, ended_at, minutes, fractions, total_cents
+		FROM charges WHERE install_id = $1 AND id = $2`, install, charge).
+		Scan(&gotSession, &source, &endedAt, &minutes, &fractions, &total); err != nil {
+		t.Fatal(err)
+	}
+	if gotSession != session || source != "team" || minutes != 126 || fractions != 9 ||
+		total != proposal.AmountCents || endedAt.IsZero() {
+		t.Errorf("saved charge = session %s, source %s, %d min, %d fractions, %d cents, ended %s",
+			gotSession, source, minutes, fractions, total, endedAt)
+	}
+	var status string
+	if err := m.db.QueryRow(t.Context(), `SELECT status FROM sessions WHERE install_id = $1 AND id = $2`,
+		install, session).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "running" {
+		t.Errorf("proposal changed session status to %q", status)
+	}
+}
+
+func TestChargeProposalRequiresOwnedRunningSession(t *testing.T) {
+	m := newModule(t)
+	owner, other := uuid.New(), uuid.New()
+	table := addTable(t, m, owner, "Mesa 1")
+	session := startTable(t, m, owner, table)
+
+	if w := m.do(http.MethodPost, sessionChargePath("customer", session, other), ""); w.Code != http.StatusNotFound {
+		t.Errorf("otro comercio inició una propuesta: %d %s", w.Code, w.Body)
+	}
+	if got := len(m.core.Proposals()); got != 0 {
+		t.Errorf("otro comercio creó %d propuestas", got)
+	}
+	if w := m.as(owner, http.MethodPost, "/settings/sessions/"+session.String()+"/cancel", ""); w.Code != http.StatusNoContent {
+		t.Fatalf("cancelar sesión: %d %s", w.Code, w.Body)
+	}
+	w := m.do(http.MethodPost, sessionChargePath("customer", session, owner), "")
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "Esa mesa ya no está corriendo.") {
+		t.Errorf("cobró una sesión detenida: %d %s", w.Code, w.Body)
+	}
+	if got := len(m.core.Proposals()); got != 0 {
+		t.Errorf("sesión detenida creó %d propuestas", got)
+	}
+}
+
+func TestPaymentPaidClosesSessionFromSavedChargeSnapshot(t *testing.T) {
+	m := newModule(t)
+	install := uuid.New()
+	table := addTable(t, m, install, "Mesa 1")
+	session := startTable(t, m, install, table)
+	charge := proposeSessionCharge(t, m, "customer", session, install)
+
+	var chargeSource string
+	var chargeEndedAt time.Time
+	var chargeTotal int64
+	if err := m.db.QueryRow(t.Context(), `SELECT source, ended_at, total_cents FROM charges WHERE id = $1 AND install_id = $2`,
+		charge, install).Scan(&chargeSource, &chargeEndedAt, &chargeTotal); err != nil {
+		t.Fatal(err)
+	}
+	if chargeSource != "customer" {
+		t.Errorf("charge source = %q, want customer", chargeSource)
+	}
+	payment := uuid.New()
+	receiver := m.receiver(t)
+	event := sale.Payment{
+		InstallID:   install,
+		PaymentID:   payment,
+		AmountCents: 1,
+		Metadata:    map[string]string{"charge_id": charge.String()},
+	}
+	if status := saletest.SendEvent(t, receiver, "evt_reloj_paid", sale.PaymentPaid, event); status != http.StatusNoContent {
+		t.Fatalf("payment.paid: %d", status)
+	}
+	if status := saletest.SendEvent(t, receiver, "evt_reloj_paid", sale.PaymentPaid, event); status != http.StatusNoContent {
+		t.Fatalf("repeated event: %d", status)
+	}
+	if status := saletest.SendEvent(t, receiver, "evt_reloj_paid_again", sale.PaymentPaid, event); status != http.StatusNoContent {
+		t.Fatalf("payment repeated with another event ID: %d", status)
+	}
+
+	var gotPayment pgtype.UUID
+	var paidAt pgtype.Timestamptz
+	if err := m.db.QueryRow(t.Context(), `
+		SELECT payment_id, paid_at FROM charges WHERE install_id = $1 AND id = $2`, install, charge).
+		Scan(&gotPayment, &paidAt); err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	var endedAt pgtype.Timestamptz
+	var total int64
+	var paidTwice bool
+	if err := m.db.QueryRow(t.Context(), `
+		SELECT status, ended_at, total_cents, paid_twice
+		FROM sessions WHERE install_id = $1 AND id = $2`, install, session).
+		Scan(&status, &endedAt, &total, &paidTwice); err != nil {
+		t.Fatal(err)
+	}
+	if !gotPayment.Valid || uuid.UUID(gotPayment.Bytes) != payment || !paidAt.Valid {
+		t.Errorf("charge payment snapshot: payment=%v paid_at=%v", gotPayment, paidAt)
+	}
+	if status != "paid" || !endedAt.Valid || !endedAt.Time.Equal(chargeEndedAt) ||
+		total != chargeTotal || paidTwice {
+		t.Errorf("session after payment: status=%q ended=%v total=%d paid_twice=%v", status, endedAt, total, paidTwice)
+	}
+}
+
+func TestSecondPaidChargeMarksSessionPaidTwice(t *testing.T) {
+	m := newModule(t)
+	install := uuid.New()
+	table := addTable(t, m, install, "Mesa 1")
+	session := startTable(t, m, install, table)
+	first := proposeSessionCharge(t, m, "team", session, install)
+	second := proposeSessionCharge(t, m, "customer", session, install)
+	if first == second {
+		t.Fatal("proposals reused a charge ID")
+	}
+	firstPayment, secondPayment := uuid.New(), uuid.New()
+	receiver := m.receiver(t)
+	for index, charge := range []uuid.UUID{first, second} {
+		eventID := fmt.Sprintf("evt_reloj_paid_twice_%d", index)
+		if status := saletest.SendEvent(t, receiver, eventID, sale.PaymentPaid, sale.Payment{
+			InstallID: install, PaymentID: []uuid.UUID{firstPayment, secondPayment}[index],
+			AmountCents: 1, Metadata: map[string]string{"charge_id": charge.String()},
+		}); status != http.StatusNoContent {
+			t.Fatalf("payment %d: %d", index+1, status)
+		}
+	}
+	var status string
+	var sessionEndedAt pgtype.Timestamptz
+	var sessionTotal int64
+	var paidTwice bool
+	if err := m.db.QueryRow(t.Context(), `
+		SELECT status, ended_at, total_cents, paid_twice
+		FROM sessions WHERE install_id = $1 AND id = $2`,
+		install, session).Scan(&status, &sessionEndedAt, &sessionTotal, &paidTwice); err != nil {
+		t.Fatal(err)
+	}
+	var firstEndedAt time.Time
+	var firstTotal int64
+	if err := m.db.QueryRow(t.Context(), `
+		SELECT ended_at, total_cents FROM charges WHERE install_id = $1 AND id = $2`,
+		install, first).Scan(&firstEndedAt, &firstTotal); err != nil {
+		t.Fatal(err)
+	}
+	if status != "paid" || !sessionEndedAt.Valid || !sessionEndedAt.Time.Equal(firstEndedAt) ||
+		sessionTotal != firstTotal || !paidTwice {
+		t.Errorf("session after second payment: status=%q ended=%v total=%d paid_twice=%v",
+			status, sessionEndedAt, sessionTotal, paidTwice)
+	}
+}
+
+func TestPaymentAfterCancellationMarksPaidTwiceWithoutReopeningSession(t *testing.T) {
+	m := newModule(t)
+	install := uuid.New()
+	table := addTable(t, m, install, "Mesa 1")
+	session := startTable(t, m, install, table)
+	charge := proposeSessionCharge(t, m, "customer", session, install)
+	if w := m.as(install, http.MethodPost, "/settings/sessions/"+session.String()+"/cancel", ""); w.Code != http.StatusNoContent {
+		t.Fatalf("cancelar sesión: %d %s", w.Code, w.Body)
+	}
+	var cancelledAt pgtype.Timestamptz
+	if err := m.db.QueryRow(t.Context(), `SELECT ended_at FROM sessions WHERE install_id = $1 AND id = $2`,
+		install, session).Scan(&cancelledAt); err != nil {
+		t.Fatal(err)
+	}
+	if status := sendPaid(t, m, install, charge, uuid.New(), "evt_reloj_cancelled_paid"); status != http.StatusNoContent {
+		t.Fatalf("payment after cancellation: %d", status)
+	}
+	var status string
+	var endedAt pgtype.Timestamptz
+	var total int64
+	var paidTwice bool
+	if err := m.db.QueryRow(t.Context(), `
+		SELECT status, ended_at, total_cents, paid_twice
+		FROM sessions WHERE install_id = $1 AND id = $2`, install, session).
+		Scan(&status, &endedAt, &total, &paidTwice); err != nil {
+		t.Fatal(err)
+	}
+	if status != "cancelled" || !endedAt.Valid || !endedAt.Time.Equal(cancelledAt.Time) ||
+		total != 0 || !paidTwice {
+		t.Errorf("session after late payment: status=%q ended=%v total=%d paid_twice=%v",
+			status, endedAt, total, paidTwice)
+	}
+}
+
+func TestUnknownAndCrossInstallPaidEventsAreAcknowledged(t *testing.T) {
+	m := newModule(t)
+	owner, other := uuid.New(), uuid.New()
+	table := addTable(t, m, owner, "Mesa 1")
+	session := startTable(t, m, owner, table)
+	charge := proposeSessionCharge(t, m, "team", session, owner)
+	receiver := m.receiver(t)
+
+	unknownCharge := uuid.New()
+	for _, test := range []struct {
+		install uuid.UUID
+		charge  uuid.UUID
+		eventID string
+	}{
+		{other, charge, "evt_reloj_other_install"},
+		{owner, unknownCharge, "evt_reloj_unknown_charge"},
+	} {
+		if status := saletest.SendEvent(t, receiver, test.eventID, sale.PaymentPaid, sale.Payment{
+			InstallID: test.install, PaymentID: uuid.New(), Metadata: map[string]string{"charge_id": test.charge.String()},
+		}); status != http.StatusNoContent {
+			t.Errorf("unknown charge response: %d", status)
+		}
+	}
+	if status := saletest.SendEvent(t, receiver, "evt_reloj_payer_forgotten", sale.PayerForgotten, sale.Payment{
+		InstallID: owner,
+	}); status != http.StatusNoContent {
+		t.Errorf("payer.forgotten response: %d", status)
+	}
+	if got := m.logs.String(); !strings.Contains(got, unknownCharge.String()) {
+		t.Errorf("unknown charge was not safely logged: %s", got)
+	}
+	var paidAt pgtype.Timestamptz
+	if err := m.db.QueryRow(t.Context(), `SELECT paid_at FROM charges WHERE install_id = $1 AND id = $2`,
+		owner, charge).Scan(&paidAt); err != nil {
+		t.Fatal(err)
+	}
+	if paidAt.Valid {
+		t.Errorf("unknown or cross-install event paid the charge at %s", paidAt.Time)
 	}
 }
