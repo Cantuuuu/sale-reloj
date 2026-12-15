@@ -184,7 +184,7 @@ function showCashConfirmation(row, table) {
         const snapshot = await call("GET", "settings/tables");
         tables = snapshot.tables;
         serverOffset = Date.parse(snapshot.now) - Date.now();
-        currentTable = tables.find((item) => item.id === table.id);
+        currentTable = tables.find((item) => item.session_id === currentTable.session_id);
         if (!currentTable?.running) {
           confirmation.remove();
           await refreshTables();
