@@ -52,7 +52,7 @@ Sin formato fijo.
 - **Identidad del comercio:** solo la da SALE con el pase (`Client.AsMerchant`). El `install_id` de la dirección no prueba nada.
 - **Propiedad:** toda consulta va acotada a una `install_id`.
 - **Dinero:** el servidor calcula en centavos; el módulo nunca cobra ni elige a quién.
-- **Reloj:** `/tables` y las propuestas de cliente/equipo son públicas; las rutas privadas `/settings/*` usan `AsMerchant`. El efectivo es una anotación del dueño, no un pago confirmado por SALE.
+- **Reloj:** `/tables` y `/sessions/{id}/charge` usan `AsCustomer`; `/team/tables` y `/team/sessions/{id}/charge`, `AsTeam`; las rutas `/settings/*`, `AsMerchant`. El `install_id` sale del pase. `payment.closed_outside` cierra la mesa como efectivo. El efectivo es una anotación del dueño, no un pago confirmado por SALE.
 - **Eventos:** firma revisada, repetidos descartados, en una transacción.
 - **Resumen:** los días usan `America/Mexico_City`; los pagos extra quedan fuera de `sale_cents` y aparecen como aviso.
 - **Datos personales:** ninguno de quien paga. `payer_ref` se borra con `payer.forgotten`.
@@ -67,7 +67,7 @@ Revisa las filas que toque tu cambio mientras escribes el código, y agrega aqu�
 |---|---|
 | Usar el total que manda el navegador | El navegador manda qué se pide; el servidor calcula cuánto |
 | Pesos con decimales en el servidor o la base | Centavos enteros. Se dan formato solo al enseñarlos |
-| Mantener un tx abierto mientras SALE valida una propuesta por red | Lee sin tx; después de `sale.Propose`, abre tx, bloquea y revalida antes de guardar |
+| Mantener un tx abierto mientras SALE valida una propuesta por red | Lee sin tx; después de `sale.ProposeFrom`, abre tx, bloquea y revalida antes de guardar |
 | Cerrar efectivo con el importe que mandó el navegador | Recalcula con `now()` y la tarifa copiada; si cambió, responde 409 y pide confirmar el total nuevo |
 | Contar como normal un pago recibido después del cierre | Marca el cobro `extra`, exclúyelo de `sale_cents` y muéstralo en el resumen |
 | Calcular el resumen diario en UTC | Usa el inicio local inclusivo y la siguiente medianoche de CDMX exclusiva |
