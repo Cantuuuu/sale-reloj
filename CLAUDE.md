@@ -17,18 +17,20 @@ Las decisiones que cambian qué hace el módulo o cómo se ve son de quien lo pi
 
 Este módulo es **Reloj**: controla el tiempo por mesa, propone cobros a SALE y permite que el dueño anote efectivo sin afirmar que SALE lo comprobó. La migración `00001` es del kit y se queda. Quién hizo el módulo no va en la ficha: lo registra SALE.
 
-**Publicar y registrar lo hace la persona**, siguiendo "Para publicarlo" del `README.md`. La llave la escribe ella en su terminal con `make registro`, y el secreto que le contesta lo pone ella en su servidor: nunca se los pidas en el chat ni los guardes en el repositorio. Tú preparas la ficha y le dices qué revisará SALE.
+**Publicar y registrar lo hace la persona**, siguiendo "Para publicarlo" del `README.md` (`make publicar`, `make registro`, `make secreto`). La llave la escribe ella en su terminal con `make registro`, y el secreto que le contesta lo pone ella en su servidor: nunca se los pidas en el chat ni los guardes en el repositorio. Tú preparas la ficha y le dices qué revisará SALE.
+Los comandos que le des para su terminal, cortos: lo largo, en variables o en un archivo con los pasos, porque una línea larga se parte al pegarla. En Windows todo va en Git Bash.
 
 ## Reglas
 
 - **Dinero en centavos enteros.** El total lo calcula el servidor con sus propios precios, nunca el navegador.
 - **Solo `payment.paid` prueba un pago.** Con una cuenta de prueba se cobra $0.01 aunque el pedido sume más: guarda tu total al proponer.
-- **Todo va separado por `install_id`.** Lo privado pasa por `AsMerchant`, en cada solicitud.
+- **Todo va separado por `install_id`.** Lo que una pantalla lee o guarda pasa por `AsCustomer`, `AsTeam` o `AsMerchant`, en cada solicitud, con el `install_id` que devuelven y no el de la dirección.
 - **Ningún dato personal de quien paga.** Nunca pidas celular, tarjeta ni contraseñas. Si guardas algo por `payer_ref`, bórralo con `payer.forgotten`.
 - **Secretos, pases y `payer_ref`** nunca en logs, errores, pruebas ni Git.
+- **Cada pantalla, lo suyo:** antes de hacer o cambiar una, lee su tarjeta en `kit/contract/screens.md`: quién la ve, qué le llega, qué puede su pase y qué no. Cada una con sus propias rutas, y cada ruta propone con `ProposeFrom` y su pantalla.
 - **Pantallas:** nada de otros sitios, nada de estilos o scripts dentro del HTML. Usa `ui/sale.css` y `ui/sale.js`. Textos en español de México, de tú, cortos.
 - **Servicios ajenos:** solo desde el servidor, con límite de tiempo y declarados en `external_services`.
-- **No edites `kit/`** ni las skills que lista `SKILLS` en el `Makefile`: `make kit` y la acción diaria los reemplazan. Si le falta algo, resuélvelo en tu código y dilo; lo propio del proyecto va en `project-profile.md`.
+- **No edites `kit/`** ni las skills que lista `SKILLS` en el `Makefile`: `make kit` y la acción diaria los reemplazan. Si le falta algo, resuélvelo en tu código y dilo; lo propio del proyecto va en `project-profile.md`. Lo que la plantilla cambia fuera del kit está en `kit/CAMBIOS.md`: después de `make kit`, trae a tu módulo lo que diga.
 - **La ficha publicada no manda:** SALE usa la que aprobó. No quites ni muevas una ruta de `screens` o `events` hasta que apruebe la nueva; mientras, deja las dos. `make dev` toma tus cambios, ya aceptados, en cuanto reinicias `make run`; SALE de verdad, no. Reglas completas: `kit/contract/README.md`.
 - **El `id` no cambia nunca** después de registrarlo: otro `id` es otro módulo, con otra llave.
 - **La marca la pone SALE:** el nombre y el ícono del módulo van arriba del marco y en comprobantes; no los repitas arriba de tu pantalla.
@@ -45,8 +47,9 @@ Este módulo es **Reloj**: controla el tiempo por mesa, propone cobros a SALE y 
 | Dónde             | Qué                                                                                                                     |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | `kit/contract/`   | El contrato: `capabilities.md`, `screens.md`, `events.md`, `openapi.yaml`, `schemas/`                                   |
-| `kit/sale/`       | `Client` (proponer, `AsMerchant`), `Receiver` (eventos), `Render` (pantallas), `OpenDB`, `Migrate`, `Handler` y `Serve` |
+| `kit/sale/`       | `Client` (`ProposeFrom`, `AsCustomer`, `AsTeam`, `AsMerchant`), `Receiver` (eventos), `Render` (pantallas), `OpenDB`, `Migrate`, `Handler` y `Serve` |
+| `kit/sale-dev.env` | La versión de SALE compilado con la que corren `make dev` y las pruebas |
 | `kit/saletest/`   | Base aparte, eventos firmados y un SALE falso para las pruebas                                                          |
 | `internal/reloj/` | Mesas, tarifas, sesiones, cobros, efectivo, resumen diario, pantallas y pruebas                                         |
 | `cmd/server/`     | Variables, rutas y arranque                                                                                             |
-| `e2e/sale.ts`     | Pagar y entrar como comercio en las pruebas de navegador                                                                |
+| `kit/e2e/sale.ts` | Abrir cada pantalla, pagar y entrar como comercio en las pruebas de navegador; se importan desde `e2e/sale.ts`; `payAsTeam` está en `e2e/reloj.ts` |

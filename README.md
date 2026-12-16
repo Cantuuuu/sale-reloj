@@ -1,10 +1,70 @@
+<img src="docs/capturas/portada.png" width="100%" alt="Reloj. Un módulo para SALE, mesas por tiempo. Cada mesa cobra su tiempo. Al lado, las pantallas de cliente y de equipo con las mesas corriendo.">
+
 # Reloj
 
-Reloj mide cuánto tiempo usa cada mesa y propone el cobro a SALE. Está pensado para billar, renta por hora, ludotecas y otros negocios con mesas. El dueño configura la tarifa, ve qué sigue corriendo y consulta el resumen del día. Reloj no cobra ni mueve dinero: SALE manda el pago a tu cuenta y Reloj guarda un reporte.
+[SALE](https://github.com/sale-mx/sale-modulo) cobra con CoDi en México: tu cliente acepta el cobro en la app de su banco, sin tarjeta ni terminal.
+**Reloj** es el reloj de tus mesas dentro de SALE: para billar, renta por hora, ludotecas, cibercafés y cualquier negocio que cobra por el tiempo que se usa una mesa. El dueño arranca el reloj, y quien atiende (o el mismo cliente) pide el cobro con el tiempo exacto. Al final del día, el resumen separa lo cobrado por SALE y el efectivo.
 
-## Empieza
+No es otra app: vive en **SALE Cobros** (quien atiende), en el QR del negocio (el cliente) y en **SALE Negocio** (el dueño). Nunca cobra ni guarda datos de quien paga.
 
-Necesitas Docker, Go 1.27, Node 24 y pnpm.
+<img src="docs/capturas/pasos.png" width="100%" alt="1. Inicias el reloj. 2. SALE manda el cobro. 3. La mesa queda libre.">
+
+## Cómo se usa
+
+<p align="center">
+  <img src="docs/capturas/cliente.png" width="30%" alt="Elige tu mesa: Mesa 1, 2 y 3 con su tiempo, su total y el botón Pagar $15.00.">
+  &nbsp;
+  <img src="docs/capturas/equipo.png" width="30%" alt="Mesas corriendo en SALE Cobros: cada mesa con su tiempo, su total y el botón Cobrar.">
+</p>
+
+1. El dueño toca **Iniciar reloj** en la mesa que se ocupa.
+2. Al terminar, el cliente escanea el QR y toca **Pagar**, o quien atiende toca **Cobrar** en SALE Cobros. El servidor calcula el total con el tiempo exacto.
+3. Cuando SALE confirma el pago, la mesa se cierra sola y queda libre.
+
+Si pagan en efectivo, el dueño toca **Pagó en efectivo** y confirma el total.
+
+## Lo que ve el dueño
+
+<img src="docs/capturas/dueno.png" width="100%" alt="Controla tus mesas: el resumen del día con lo cobrado por SALE y en efectivo, las mesas con su reloj y la tarifa.">
+
+<p align="center">
+  <img src="docs/capturas/efectivo.png" width="30%" alt="Una mesa corriendo con la pregunta: te pagaron $15.00 en efectivo, y los botones Confirmar efectivo y Seguir corriendo.">
+  &nbsp;
+  <img src="docs/capturas/resumen.png" width="60%" alt="Resumen del día con fecha, lo cobrado por SALE, el efectivo, las mesas cerradas y las canceladas.">
+</p>
+
+| Qué                | Cómo                                                                                                        |
+| ------------------ | ----------------------------------------------------------------------------------------------------------- |
+| **Mesas**          | Agrega hasta 50 mesas activas, con nombre único. Una mesa corriendo no se renombra ni se da de baja.        |
+| **Tarifa**         | Precio por hora, fracción (1 a 60 minutos), tolerancia y mínimo.                                            |
+| **Reloj**          | Inicia y cancela relojes. Cada turno copia la tarifa al iniciar.                                            |
+| **Efectivo**       | Anotas que te pagaron en efectivo; el total se recalcula y tú lo confirmas. **SALE no comprueba el efectivo.** |
+| **Resumen del día**| Cobrado con SALE, efectivo, mesas cerradas y canceladas, por día, hora del centro de México.                |
+
+## Cómo cuenta y cobra
+
+Configura, por ejemplo, **$60 por hora** y una fracción de **15 minutos**. Cada fracción cuesta $15; si pasan 16 minutos, se cobran dos fracciones: **$30**. Siempre se cobra al menos una fracción.
+
+- **El total lo calcula el servidor**, en centavos, con la hora de la base de datos y la tarifa copiada al iniciar: cambiar la tarifa no altera los relojes que ya corren.
+- **Proponer un cobro no detiene el reloj.** La mesa se cierra solo cuando llega `payment.paid`; si la propuesta vence, el reloj sigue.
+- **Si el dueño marca el cobro como "cobrado fuera de SALE"** en SALE Negocio, la mesa se cierra como efectivo (`payment.closed_outside`).
+- **Si llega un pago después de cerrar la mesa**, se marca como pago de más: no suma a lo cobrado y aparece como aviso para devolverlo desde tu cuenta de SALE.
+- **El resumen** solo cuenta lo que se hizo con Reloj; no ve lo anotado directamente en SALE.
+- **Qué guarda:** mesas, tarifas, turnos, totales propuestos y pagos confirmados. Nada de quien paga.
+
+> [!NOTE]
+> Con una cuenta de prueba de SALE se cobra $0.01, pero Reloj guarda y enseña el total real del tiempo.
+
+## Decisiones y límites
+
+- Cada pantalla verifica su pase con SALE en cada solicitud: cliente (`AsCustomer`), equipo (`AsTeam`) y dueño (`AsMerchant`). Sin pase no se ven mesas ni se propone nada.
+- Cliente y equipo **solo proponen cobros**. Iniciar o cancelar relojes y anotar efectivo es del dueño; dejar que el equipo lo haga es un siguiente paso posible.
+- Las tarifas especiales por horario son un siguiente paso de Reloj.
+- [Peticiones para SALE](docs/peticiones-sale.md) y [fricciones con la plantilla](docs/fricciones.md).
+
+## Pruébalo
+
+Necesitas [Docker](https://www.docker.com), [Go 1.27](https://go.dev), [Node 24](https://nodejs.org), [pnpm](https://pnpm.io), `make` y `bash` (en Windows, Git Bash).
 
 1. Clona el repositorio e instala las pruebas:
 
@@ -15,41 +75,7 @@ Necesitas Docker, Go 1.27, Node 24 y pnpm.
    cd ..
    ```
 
-2. Corre `make dev` y abre http://localhost:8780. En el tablero puedes probar el pago como cliente, entrar como comercio y ver los eventos que recibe el módulo.
-
-## Pantallas
-
-| Quién    | Para qué                                                                                    |
-| -------- | ------------------------------------------------------------------------------------------- |
-| Cliente  | Elige una mesa corriendo y propone su cobro a SALE.                                         |
-| Equipo   | Ve las mesas corriendo y propone un cobro.                                                  |
-| Comercio | Inicia y cancela relojes, configura la tarifa, anota efectivo y consulta el resumen diario. |
-
-![Pantalla de cliente](docs/capturas/customer-390.png)
-
-![Pantalla de equipo](docs/capturas/team-390.png)
-
-![Pantalla del comercio con el resumen diario](docs/capturas/merchant-1280.png)
-
-Para volver a generar las imágenes, corre `make dev` y, en otra terminal, `make capturas`.
-
-## Cómo se calcula
-
-Configura, por ejemplo, **$60 por hora** y una fracción de **15 minutos**. Cada fracción cuesta $15; si pasan 16 minutos, se cobran dos fracciones: **$30**. Reloj calcula el importe en el servidor y copia la tarifa al iniciar cada mesa, así que un cambio de tarifa no altera los relojes que ya están corriendo.
-
-## Qué guarda y qué no
-
-Reloj guarda tus mesas, tarifas, sesiones, los totales propuestos y los pagos que SALE confirma. También guarda los cierres en efectivo que anota el dueño y marca los pagos que llegan después del cierre. No guarda datos personales de quien paga y no recibe ni mueve el dinero.
-
-## Decisiones y límites
-
-- No hay clave de enlace: SALE indica el comercio en las pantallas públicas y verifica el pase del dueño en las operaciones privadas.
-- Proponer un cobro de SALE no detiene el reloj: ese cierre ocurre solo cuando llega `payment.paid`. Si la propuesta vence, el reloj sigue corriendo.
-- Si llega un pago después de cerrar la mesa, Reloj lo marca como pago de más. Revisa el aviso y, si corresponde, devuélvelo desde tu cuenta de SALE.
-- “Pagó en efectivo” es una anotación del dueño. **SALE no comprueba el efectivo.**
-- El resumen solo cuenta los cobros que se hicieron con Reloj; no ve los pagos que anotaste directamente en SALE.
-- La pantalla de equipo solo propone cobros. SALE todavía no ofrece un pase de equipo verificable para iniciar o detener relojes.
-- [Peticiones para SALE](docs/peticiones-sale.md).
+2. Corre `make dev` y abre http://localhost:8780. En el tablero puedes pagar como cliente, entrar como comercio y ver los eventos que recibe el módulo.
 
 ## Comandos
 
@@ -62,21 +88,32 @@ Reloj guarda tus mesas, tarifas, sesiones, los totales propuestos y los pagos qu
 | `make e2e`      | Prueba pagos completos en un navegador.                        |
 | `make capturas` | Genera las imágenes del README; necesita `make dev` corriendo. |
 | `make audit`    | Revisa vulnerabilidades conocidas en dependencias.             |
+| `make registro` | Registra el módulo ya publicado con la llave que te dio SALE.   |
+| `make publicar` | Publica en Google Cloud con `infra/produccion.env`.              |
+| `make secreto`  | Guarda en Google Cloud el secreto que te contestó `make registro`. |
+| `make kit`      | Trae la última versión del kit.                                  |
 | `make stop`     | Apaga SALE y borra los datos de prueba.                        |
+
+## Siempre al día
+
+Cada día, la acción **actualizar** busca una versión nueva del kit y de SALE. Si las pruebas pasan, la guarda en `main`. Si no pasan, no cambia nada y GitHub avisa.
+
+> [!IMPORTANT]
+> Por eso **no se edita `kit/`**: se reemplaza completo.
 
 ## Para publicarlo
 
-La publicación, el registro y los secretos los manejas tú:
+1. Que pasen `make check`, `make test`, `make e2e` y `make audit`.
+2. Pide una **llave de registro** a [sale@crucerlabs.com](mailto:sale@crucerlabs.com). Sirve para un módulo, una vez, y vence a los 30 días. Con ella te da la dirección de SALE y la de sus tres apps. Dile cuál es tu negocio en SALE: es el que podrá probarlo.
+3. Publícalo en Google Cloud con [`infra/publicar.sh`](infra/publicar.sh): Cloud Run para el servidor, una Cloud SQL (PostgreSQL 18) compartida por todos tus módulos, con base y usuario propios para cada uno, y Secret Manager para las contraseñas.
+   1. Instala [gcloud](https://cloud.google.com/sdk/docs/install) y entra con `gcloud auth login`. Necesitas un proyecto con facturación activa.
+   2. Copia `infra/produccion.env.example` como `infra/produccion.env` y pon el ID del proyecto y las cuatro direcciones que te dio SALE.
+   3. `make publicar`. La primera vez crea la base compartida (tarda unos 10 minutos); al final te dice la dirección del módulo.
+   4. `make registro SALE=<SALE_CORE_URL> DIRECCION=<la dirección del módulo>` y pega la llave: te contesta el **secreto** una sola vez.
+   5. `make secreto` y pega ese secreto. **Nunca lo pongas en el repositorio.**
 
-1. Confirma que pasen `make check`, `make test`, `make e2e` y `make audit`.
-2. Prepara tu servidor con HTTPS y PostgreSQL 18 o más nuevo. Antes de cada versión corre `/server migrate`.
-3. Revisa la ficha y el `icon.png` cuadrado (de 128 a 512 px y hasta 256 KB), y completa `website`, `keywords` y `business_types`.
-4. Pide una llave de registro a [sale@crucerlabs.com](mailto:sale@crucerlabs.com); sirve para un módulo y vence a los 30 días.
-5. Publica el módulo con las direcciones de `kit/produccion.env`, `MODULE_DATABASE_URL` y `SALE_MODULE_SECRET`. No uses el secreto de `dev/env.sh`: es público.
-6. En tu terminal, corre `make registro DIRECCION=<la de tu módulo>` y pega tu llave. SALE te muestra el secreto una sola vez; guárdalo en `SALE_MODULE_SECRET` en tu servidor, nunca en Git.
-
-SALE revisará la ficha, los datos que guarda y los servicios que usa. Si cambias la ficha después, pide que aprueben la nueva antes de quitar o mover rutas.
+Para cada versión nueva, solo `make publicar`: migra la base antes de cambiar el servidor. Entra como **No verificado**: solo lo ve tu negocio hasta que SALE revisa el código, los datos que guarda y los servicios que usa. Si cambias la ficha después, pide que aprueben la nueva y no quites rutas mientras tanto: [Cambiar la ficha](kit/contract/README.md#cambiar-la-ficha).
 
 ## Licencia
 
-El código es MIT. SALE compilado (`ghcr.io/sale-mx/sale-dev`) es solo para desarrollar y probar módulos.
+[MIT](LICENSE). Hecho a partir de la [plantilla de módulos de SALE](https://github.com/sale-mx/sale-modulo) (MIT). Las imágenes de este README son de las pantallas de este módulo. SALE compilado (`ghcr.io/sale-mx/sale-dev`) es solo para desarrollar y probar módulos; SALE es de sus dueños y este módulo no está afiliado a SALE.

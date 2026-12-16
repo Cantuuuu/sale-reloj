@@ -1,0 +1,12 @@
+# Fricciones con la plantilla
+
+Tropiezos al construir Reloj desde `sale-mx/sale-modulo` y al ponerlo al día. Los de la plantilla en general están también en el registro de Caja.
+
+1. **`make kit` no mueve todo.** Reloj quedó atrás de la plantilla por semanas y la acción `actualizar` falló todos los días: el kit nuevo quitó `Propose` (ahora `ProposeFrom` con la pantalla) y el módulo ya no compilaba. La acción solo avisa por correo de GitHub; nadie se entera si no mira Actions. Convendría que un fallo de `actualizar` abra un issue.
+2. **`Propose` desapareció sin periodo de gracia.** El cambio estaba en `kit/CAMBIOS.md`, pero ese archivo no existía en el repositorio porque la plantilla se copió antes de que existiera. Un módulo atrasado no tiene forma de saber qué leer.
+3. **Rutas públicas por `install_id`.** La plantilla anterior dejaba hacer rutas de cliente y equipo sin pase; Reloj las hizo así. Al pasar a `AsCustomer` y `AsTeam`, la ruta ya no recibe el `install_id` de la dirección: lo trae el pase. Faltaba una advertencia en `sale-viabilidad` o en `dev-review`: "toda ruta de `customer` o `team` usa `AsCustomer`/`AsTeam`".
+4. **Los ayudantes e2e cambiaron.** `payAsTeam` salió de `e2e/sale.ts` (ahora viene del kit sin él) y `openCustomerScreen` pide el celular siempre: una segunda visita en la misma página falla. Hay que abrir un contexto nuevo (`browser.newContext()`) para cada visita del cliente. Conviene un ayudante `payAsTeam` en el kit.
+5. **Un solo SALE de desarrollo para todos los módulos.** El proyecto de Docker (`sale-modulo`) y los puertos 8780, 8781, 8782 y 54339 son los mismos en todos los módulos; con dos agentes trabajando a la vez se pisan. Se resolvió con otro nombre de proyecto y puertos en una copia local sin guardar; el contrato (`make conforme`) no se puede revisar así porque SALE espera `localhost:8781` en `frame-ancestors`. Convendría que los puertos salgan de variables.
+6. **El SALE fijado en `kit/sale-dev.env` y `latest` pueden diferir.** Hay que correr el e2e con los dos antes de publicar, porque la acción diaria prueba con el más nuevo.
+7. **README de la plantilla con imágenes de SALE.** `README.modulo.md` ayuda, pero no trae el esqueleto de portada y pasos; Reloj tomó el de Caja (`e2e/portada.spec.ts`).
+8. **Windows.** `.gitattributes` con `eol=lf` hace falta antes de clonar, o `gofmt` falla en todo; con `core.autocrlf=true` el árbol de trabajo queda en CRLF hasta normalizarlo.
