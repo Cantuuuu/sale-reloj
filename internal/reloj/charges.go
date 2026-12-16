@@ -16,8 +16,8 @@ import (
 
 var ErrSessionNotRunning = errors.New("session is not running")
 
-func (s *Service) ProposeCharge(ctx context.Context, pass string, install, sessionID uuid.UUID, source string) (string, error) {
-	if install == uuid.Nil || sessionID == uuid.Nil || (source != "customer" && source != "team") {
+func (s *Service) ProposeCharge(ctx context.Context, pass string, install, sessionID uuid.UUID, screen sale.Screen) (string, error) {
+	if install == uuid.Nil || sessionID == uuid.Nil || (screen != sale.CustomerScreen && screen != sale.TeamScreen) {
 		return "", ErrInvalidTable
 	}
 
@@ -46,7 +46,7 @@ func (s *Service) ProposeCharge(ctx context.Context, pass string, install, sessi
 	calculation := CalculateTotal(endedAt.Sub(startedAt), rate)
 	concept := chargeConcept(tableName, calculation.Minutes)
 	chargeID := uuid.New()
-	proposalID, err := s.sale.Propose(ctx, sale.Proposal{
+	proposalID, err := s.sale.ProposeFrom(ctx, screen, sale.Proposal{
 		SessionToken: pass,
 		InstallID:    install,
 		AmountCents:  calculation.TotalCents,
@@ -80,7 +80,7 @@ func (s *Service) ProposeCharge(ctx context.Context, pass string, install, sessi
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO charges (id, install_id, session_id, source, ended_at, minutes, fractions, total_cents)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		chargeID, install, sessionID, source, endedAt, calculation.Minutes,
+		chargeID, install, sessionID, string(screen), endedAt, calculation.Minutes,
 		calculation.Fractions, calculation.TotalCents); err != nil {
 		return "", fmt.Errorf("save time charge: %w", err)
 	}
@@ -154,6 +154,56 @@ func (s *Service) MarkPaid(ctx context.Context, tx pgx.Tx, paid sale.Payment) er
 	}
 	if err != nil {
 		return fmt.Errorf("close paid time session: %w", err)
+	}
+	return nil
+}
+
+// EventClosedOutside is sent when the business closes a charge as paid outside SALE, for example in cash.
+const EventClosedOutside = "payment.closed_outside"
+
+// Handlers are the events the module listens to.
+func (s *Service) Handlers() sale.Handlers {
+	return sale.Handlers{sale.PaymentPaid: s.MarkPaid, EventClosedOutside: s.MarkClosedOutside}
+}
+
+// MarkClosedOutside closes a running table as cash when the owner closed its charge outside SALE.
+// It is not a SALE payment: the amount is what the owner says they received.
+func (s *Service) MarkClosedOutside(ctx context.Context, tx pgx.Tx, closed sale.Payment) error {
+	chargeID, err := uuid.Parse(closed.Metadata["charge_id"])
+	if err != nil {
+		s.log.Warn("closed charge has no charge id", "install_id", closed.InstallID)
+		return nil
+	}
+	var sessionID uuid.UUID
+	var chargeEndedAt time.Time
+	var chargeTotal int64
+	var sessionStatus string
+	err = tx.QueryRow(ctx, `
+		SELECT c.session_id, c.ended_at, c.total_cents, s.status
+		FROM charges c
+		JOIN sessions s ON s.install_id = c.install_id AND s.id = c.session_id
+		WHERE c.install_id = $1 AND c.id = $2
+		FOR UPDATE OF s`, closed.InstallID, chargeID).
+		Scan(&sessionID, &chargeEndedAt, &chargeTotal, &sessionStatus)
+	if errors.Is(err, pgx.ErrNoRows) {
+		s.log.Warn("closed charge is unknown", "install_id", closed.InstallID, "charge_id", chargeID)
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read closed time charge: %w", err)
+	}
+	if sessionStatus != "running" {
+		return nil
+	}
+	total := closed.AmountCents
+	if total <= 0 {
+		total = chargeTotal
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE sessions SET status = 'cash', ended_at = $3, total_cents = $4
+		WHERE install_id = $1 AND id = $2 AND status = 'running'`,
+		closed.InstallID, sessionID, chargeEndedAt, total); err != nil {
+		return fmt.Errorf("close session paid outside SALE: %w", err)
 	}
 	return nil
 }

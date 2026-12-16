@@ -12,9 +12,10 @@ import (
 
 func (s *Service) Routes(mux *http.ServeMux) {
 	s.registerScreens(mux)
-	mux.HandleFunc("GET /tables", s.publicTables)
-	mux.HandleFunc("POST /sessions/{id}/charge", s.customerCharge)
-	mux.HandleFunc("POST /team/sessions/{id}/charge", s.teamCharge)
+	mux.HandleFunc("GET /tables", s.sale.AsCustomer(s.log, s.customerTables))
+	mux.HandleFunc("GET /team/tables", s.sale.AsTeam(s.log, s.teamTables))
+	mux.HandleFunc("POST /sessions/{id}/charge", s.sale.AsCustomer(s.log, s.customerCharge))
+	mux.HandleFunc("POST /team/sessions/{id}/charge", s.sale.AsTeam(s.log, s.teamCharge))
 	mux.HandleFunc("GET /settings/tables", s.sale.AsMerchant(s.log, s.readTables))
 	mux.HandleFunc("POST /settings/tables", s.sale.AsMerchant(s.log, s.addTable))
 	mux.HandleFunc("PUT /settings/tables/{id}", s.sale.AsMerchant(s.log, s.updateTable))
@@ -27,12 +28,15 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /{asset}", s.serveAsset)
 }
 
-func (s *Service) publicTables(w http.ResponseWriter, r *http.Request) {
-	install, err := sale.InstallID(r)
-	if err != nil {
-		sale.ReplyError(w, http.StatusBadRequest, "No encontramos este comercio.")
-		return
-	}
+func (s *Service) customerTables(w http.ResponseWriter, r *http.Request, customer sale.Customer) {
+	s.replyRunningTables(w, r, customer.InstallID)
+}
+
+func (s *Service) teamTables(w http.ResponseWriter, r *http.Request, team sale.Team) {
+	s.replyRunningTables(w, r, team.InstallID)
+}
+
+func (s *Service) replyRunningTables(w http.ResponseWriter, r *http.Request, install uuid.UUID) {
 	tables, err := s.Tables(r.Context(), install, true)
 	if err != nil {
 		s.fail(w, err)
@@ -145,26 +149,21 @@ func (s *Service) readSummary(w http.ResponseWriter, r *http.Request, merchant s
 	}
 }
 
-func (s *Service) customerCharge(w http.ResponseWriter, r *http.Request) {
-	s.proposeCharge(w, r, "customer")
+func (s *Service) customerCharge(w http.ResponseWriter, r *http.Request, customer sale.Customer) {
+	s.proposeCharge(w, r, sale.CustomerScreen, customer.InstallID)
 }
 
-func (s *Service) teamCharge(w http.ResponseWriter, r *http.Request) {
-	s.proposeCharge(w, r, "team")
+func (s *Service) teamCharge(w http.ResponseWriter, r *http.Request, team sale.Team) {
+	s.proposeCharge(w, r, sale.TeamScreen, team.InstallID)
 }
 
-func (s *Service) proposeCharge(w http.ResponseWriter, r *http.Request, source string) {
-	install, err := sale.InstallID(r)
-	if err != nil {
-		sale.ReplyError(w, http.StatusBadRequest, "No encontramos este comercio.")
-		return
-	}
+func (s *Service) proposeCharge(w http.ResponseWriter, r *http.Request, screen sale.Screen, install uuid.UUID) {
 	id, err := parseID(r.PathValue("id"))
 	if err != nil {
 		sale.ReplyError(w, http.StatusBadRequest, "No encontramos esa mesa.")
 		return
 	}
-	proposalID, err := s.ProposeCharge(r.Context(), sale.Pass(r), install, id, source)
+	proposalID, err := s.ProposeCharge(r.Context(), sale.Pass(r), install, id, screen)
 	switch {
 	case errors.Is(err, ErrNotFound):
 		sale.ReplyError(w, http.StatusNotFound, "No encontramos esa mesa.")

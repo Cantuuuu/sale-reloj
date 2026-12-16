@@ -106,25 +106,38 @@ func startTable(t *testing.T, m module, install, table uuid.UUID) uuid.UUID {
 func (m module) receiver(t *testing.T) http.Handler {
 	t.Helper()
 	receiver, err := sale.Receiver(m.db, slog.New(slog.NewJSONHandler(m.logs, nil)), "reloj",
-		saletest.Secret, sale.Handlers{sale.PaymentPaid: m.clock.MarkPaid})
+		saletest.Secret, m.clock.Handlers())
 	if err != nil {
 		t.Fatal(err)
 	}
 	return receiver
 }
 
-func sessionChargePath(source string, session, install uuid.UUID) string {
-	path := fmt.Sprintf("/sessions/%s/charge", session)
+func sessionChargePath(source string, session uuid.UUID) string {
 	if source == "team" {
-		path = fmt.Sprintf("/team/sessions/%s/charge", session)
+		return fmt.Sprintf("/team/sessions/%s/charge", session)
 	}
-	return path + "?install_id=" + install.String()
+	return fmt.Sprintf("/sessions/%s/charge", session)
+}
+
+// asPayer sends a request with the pass of the customer or team screen of the install.
+func (m module) asPayer(source string, install uuid.UUID, method, path string) *httptest.ResponseRecorder {
+	if source == "team" {
+		m.core.SignInTeam(&sale.Team{InstallID: install})
+	} else {
+		m.core.OpenAsCustomer(&sale.Customer{InstallID: install})
+	}
+	r := httptest.NewRequest(method, path, strings.NewReader(""))
+	r.Header.Set("Authorization", "Bearer payer-pass")
+	w := httptest.NewRecorder()
+	m.routes.ServeHTTP(w, r)
+	return w
 }
 
 func proposeSessionCharge(t *testing.T, m module, source string, session, install uuid.UUID) uuid.UUID {
 	t.Helper()
 	before := len(m.core.Proposals())
-	w := m.do(http.MethodPost, sessionChargePath(source, session, install), "")
+	w := m.asPayer(source, install, http.MethodPost, sessionChargePath(source, session))
 	if w.Code != http.StatusCreated {
 		t.Fatalf("proponer cobro %s: %d %s", source, w.Code, w.Body)
 	}
@@ -357,7 +370,7 @@ func TestStartingCopiesTheConfiguredRate(t *testing.T) {
 	}
 }
 
-func TestPublicTableListIncludesServerClockAndOnlyActiveTables(t *testing.T) {
+func TestPayerTableListIncludesServerClockAndOnlyActiveTables(t *testing.T) {
 	m := newModule(t)
 	install := uuid.New()
 	active := addTable(t, m, install, "Mesa 1")
@@ -368,7 +381,7 @@ func TestPublicTableListIncludesServerClockAndOnlyActiveTables(t *testing.T) {
 	saveRate(t, m, install, reloj.Rate{HourCents: 6000, FractionMinutes: 15})
 	startTable(t, m, install, active)
 
-	w := m.do(http.MethodGet, "/tables?install_id="+install.String(), "")
+	w := m.asPayer("customer", install, http.MethodGet, "/tables")
 	if w.Code != http.StatusOK {
 		t.Fatalf("leer mesas públicas: %d %s", w.Code, w.Body)
 	}
@@ -383,6 +396,37 @@ func TestPublicTableListIncludesServerClockAndOnlyActiveTables(t *testing.T) {
 	if out.Now.IsZero() || out.Rate.HourCents != 6000 || len(out.Tables) != 1 || out.Tables[0].ID != active ||
 		!out.Tables[0].Running || out.Tables[0].StartedAt == nil || out.Tables[0].TotalCents != 1500 {
 		t.Errorf("respuesta pública inesperada: %+v", out)
+	}
+}
+
+func TestPayerRoutesRequireTheirOwnScreenPass(t *testing.T) {
+	m := newModule(t)
+	install := uuid.New()
+	table := addTable(t, m, install, "Mesa 1")
+	session := startTable(t, m, install, table)
+
+	m.core.OpenAsCustomer(nil)
+	m.core.SignInTeam(nil)
+	for _, path := range []string{"/tables", "/team/tables"} {
+		if w := m.do(http.MethodGet, path+"?install_id="+install.String(), ""); w.Code != http.StatusUnauthorized {
+			t.Errorf("GET %s sin pase: %d %s", path, w.Code, w.Body)
+		}
+	}
+	for _, source := range []string{"customer", "team"} {
+		path := sessionChargePath(source, session) + "?install_id=" + install.String()
+		if w := m.do(http.MethodPost, path, ""); w.Code != http.StatusUnauthorized {
+			t.Errorf("proponer %s sin pase: %d %s", source, w.Code, w.Body)
+		}
+	}
+	if got := len(m.core.Proposals()); got != 0 {
+		t.Errorf("rutas sin pase crearon %d propuestas", got)
+	}
+
+	proposeSessionCharge(t, m, "team", session, install)
+	proposeSessionCharge(t, m, "customer", session, install)
+	screens := []sale.Screen{m.core.Proposals()[0].Screen, m.core.Proposals()[1].Screen}
+	if screens[0] != sale.TeamScreen || screens[1] != sale.CustomerScreen {
+		t.Errorf("pantallas propuestas = %v; quería team y customer", screens)
 	}
 }
 
@@ -468,7 +512,7 @@ func TestChargeProposalRequiresOwnedRunningSession(t *testing.T) {
 	table := addTable(t, m, owner, "Mesa 1")
 	session := startTable(t, m, owner, table)
 
-	if w := m.do(http.MethodPost, sessionChargePath("customer", session, other), ""); w.Code != http.StatusNotFound {
+	if w := m.asPayer("customer", other, http.MethodPost, sessionChargePath("customer", session)); w.Code != http.StatusNotFound {
 		t.Errorf("otro comercio inició una propuesta: %d %s", w.Code, w.Body)
 	}
 	if got := len(m.core.Proposals()); got != 0 {
@@ -477,7 +521,7 @@ func TestChargeProposalRequiresOwnedRunningSession(t *testing.T) {
 	if w := m.as(owner, http.MethodPost, "/settings/sessions/"+session.String()+"/cancel", ""); w.Code != http.StatusNoContent {
 		t.Fatalf("cancelar sesión: %d %s", w.Code, w.Body)
 	}
-	w := m.do(http.MethodPost, sessionChargePath("customer", session, owner), "")
+	w := m.asPayer("customer", owner, http.MethodPost, sessionChargePath("customer", session))
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "Esa mesa ya no está corriendo.") {
 		t.Errorf("cobró una sesión detenida: %d %s", w.Code, w.Body)
 	}
@@ -517,7 +561,7 @@ func TestRejectedChargeProposalReleasesConnectionAndLeavesNoCharge(t *testing.T)
 	service := reloj.New(db, client, sale.Origins{}, slog.Default())
 	proposalResult := make(chan error, 1)
 	go func() {
-		_, err := service.ProposeCharge(t.Context(), "expired", install, session, "customer")
+		_, err := service.ProposeCharge(t.Context(), "expired", install, session, sale.CustomerScreen)
 		proposalResult <- err
 	}()
 
@@ -963,5 +1007,46 @@ func TestUnknownAndCrossInstallPaidEventsAreAcknowledged(t *testing.T) {
 	}
 	if paidAt.Valid {
 		t.Errorf("unknown or cross-install event paid the charge at %s", paidAt.Time)
+	}
+}
+
+func TestPaymentClosedOutsideClosesRunningSessionAsCash(t *testing.T) {
+	m := newModule(t)
+	install := uuid.New()
+	table := addTable(t, m, install, "Mesa 1")
+	session := startTable(t, m, install, table)
+	charge := proposeSessionCharge(t, m, "team", session, install)
+	closed := sale.Payment{
+		InstallID: install, PaymentID: uuid.New(), AmountCents: 2500,
+		Metadata: map[string]string{"charge_id": charge.String()},
+	}
+	receiver := m.receiver(t)
+	for _, eventID := range []string{"evt_reloj_closed", "evt_reloj_closed", "evt_reloj_closed_again"} {
+		if status := saletest.SendEvent(t, receiver, eventID, reloj.EventClosedOutside, closed); status != http.StatusNoContent {
+			t.Fatalf("payment.closed_outside: %d", status)
+		}
+	}
+
+	var status string
+	var total int64
+	if err := m.db.QueryRow(t.Context(), `SELECT status, total_cents FROM sessions WHERE install_id = $1 AND id = $2`,
+		install, session).Scan(&status, &total); err != nil {
+		t.Fatal(err)
+	}
+	if status != "cash" || total != 2500 {
+		t.Errorf("session = %q with %d cents; want cash with 2500", status, total)
+	}
+	var paid int
+	if err := m.db.QueryRow(t.Context(), `SELECT count(*) FROM charges WHERE install_id = $1 AND payment_id IS NOT NULL`,
+		install).Scan(&paid); err != nil {
+		t.Fatal(err)
+	}
+	if paid != 0 {
+		t.Errorf("closing outside SALE marked %d charges as SALE payments", paid)
+	}
+
+	other := sale.Payment{InstallID: uuid.New(), PaymentID: uuid.New(), AmountCents: 1, Metadata: closed.Metadata}
+	if got := saletest.SendEvent(t, receiver, "evt_reloj_closed_other", reloj.EventClosedOutside, other); got != http.StatusNoContent {
+		t.Errorf("closed event of another install: %d", got)
 	}
 }

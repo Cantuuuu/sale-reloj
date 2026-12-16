@@ -59,9 +59,7 @@ func run(log *slog.Logger, args []string) error {
 		return err
 	}
 	clock := reloj.New(db, client, origins, log)
-	events, err := sale.Receiver(db, log, manifest.ID, secret, sale.Handlers{
-		sale.PaymentPaid: clock.MarkPaid,
-	})
+	events, err := sale.Receiver(db, log, manifest.ID, secret, clock.Handlers())
 	if err != nil {
 		return err
 	}
