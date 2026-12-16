@@ -23,9 +23,7 @@ function elapsedMinutes(startedAt) {
 }
 
 function chargePath(table) {
-  const installID = new URLSearchParams(location.search).get("install_id") ?? "";
-  const route = isTeam ? "team/sessions" : "sessions";
-  return `${route}/${table.session_id}/charge?install_id=${encodeURIComponent(installID)}`;
+  return `${isTeam ? "team/sessions" : "sessions"}/${table.session_id}/charge`;
 }
 
 function renderTables() {
@@ -68,8 +66,7 @@ async function loadTables() {
   if (!loaded) loading.hidden = false;
   tableList.setAttribute("aria-busy", "true");
   try {
-    const installID = new URLSearchParams(location.search).get("install_id");
-    const snapshot = await call("GET", `tables?install_id=${encodeURIComponent(installID ?? "")}`);
+    const snapshot = await call("GET", isTeam ? "team/tables" : "tables");
     serverOffset = Date.parse(snapshot.now) - Date.now();
     tables = snapshot.tables.filter((table) => table.running);
     renderTables();

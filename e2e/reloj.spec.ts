@@ -1,13 +1,6 @@
 import { expect, type Route, test } from "@playwright/test";
-import { prepareTable } from "./reloj";
-import {
-  expectFits,
-  openCustomerScreen,
-  openMerchantScreen,
-  openTeamScreen,
-  pay,
-  payAsTeam,
-} from "./sale";
+import { payAsTeam, prepareTable } from "./reloj";
+import { expectFits, openCustomerScreen, openMerchantScreen, openTeamScreen, pay } from "./sale";
 
 test("the owner manages the table clock", async ({ page }) => {
   let requestStarted: (() => void) | undefined;
@@ -43,11 +36,6 @@ test("the owner manages the table clock", async ({ page }) => {
   await expect(tableCard.getByText("Corriendo")).toBeVisible();
   await expect(tableCard.getByText("$15.00")).toBeVisible();
 
-  await page.setViewportSize({ width: 390, height: 844 });
-  await settings.locator("body").screenshot({ path: "../scratch/shots/mesas-390.png" });
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await settings.locator("body").screenshot({ path: "../scratch/shots/mesas-1280.png" });
-
   await tableCard.getByRole("button", { name: "Cancelar", exact: true }).click();
   await expect(
     tableCard.getByRole("group", { name: "Confirmar cancelación de Mesa 1" }),
@@ -58,7 +46,7 @@ test("the owner manages the table clock", async ({ page }) => {
   await expectFits(page, "Controla tus mesas");
 });
 
-test("team and customer payments close the running table", async ({ page }) => {
+test("team and customer payments close the running table", async ({ page, browser }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   let settings = await openMerchantScreen(page, "reloj");
   await expect(settings.locator("#table-list")).toHaveAttribute("aria-busy", "false");
@@ -79,7 +67,6 @@ test("team and customer payments close the running table", async ({ page }) => {
   const teamMesa1 = team.locator("#table-list li").filter({ hasText: "Mesa 1" });
   await expect(teamMesa1.getByText(/Tiempo:/)).toBeVisible();
   await expect(teamMesa1.getByText("Total: $15.00")).toBeVisible();
-  await team.locator("body").screenshot({ path: "../scratch/shots/cobro-team-1280.png" });
   await teamMesa1.getByRole("button", { name: "Cobrar $15.00" }).click();
   await payAsTeam(page);
 
@@ -119,7 +106,7 @@ test("team and customer payments close the running table", async ({ page }) => {
     mesa2.minutes = 1;
     await route.fulfill({ response, json: snapshot });
   };
-  await page.route("**/tables?install_id=*", holdTables);
+  await page.route("**/tables", holdTables);
   const customer = await openCustomerScreen(page, "reloj");
   await tablesRequested;
   await expect(customer.getByText("Cargando mesas…")).toBeVisible();
@@ -130,18 +117,19 @@ test("team and customer payments close the running table", async ({ page }) => {
   await expect(customer.getByText("Cargando mesas…")).toBeHidden();
   await expect(customerMesa2.getByText("Tiempo: 0 min")).toBeVisible();
   await expect(customerMesa2.getByText("Total: $15.00")).toBeVisible();
-  await customer.locator("body").screenshot({ path: "../scratch/shots/cobro-customer-390.png" });
-  await page.unroute("**/tables?install_id=*", holdTables);
+  await page.unroute("**/tables", holdTables);
   await expectFits(page, "Elige tu mesa");
 
   await page.setViewportSize({ width: 390, height: 844 });
-  const customerForPayment = await openCustomerScreen(page, "reloj");
+  // SALE remembers the phone of this browser, so a second customer visit is a fresh context.
+  const payerPage = await (await browser.newContext()).newPage();
+  const customerForPayment = await openCustomerScreen(payerPage, "reloj");
   await customerForPayment
     .locator("#table-list li")
     .filter({ hasText: "Mesa 2" })
     .getByRole("button", { name: "Pagar $15.00" })
     .click();
-  await pay(page);
+  await pay(payerPage);
 
   settings = await openMerchantScreen(page, "reloj");
   await expect(settings.locator("#table-list")).toHaveAttribute("aria-busy", "false");
