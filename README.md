@@ -33,13 +33,13 @@ Si pagan en efectivo, el dueño toca **Pagó en efectivo** y confirma el total.
   <img src="docs/capturas/resumen.png" width="60%" alt="Resumen del día con fecha, lo cobrado por SALE, el efectivo, las mesas cerradas y las canceladas.">
 </p>
 
-| Qué                | Cómo                                                                                                        |
-| ------------------ | ----------------------------------------------------------------------------------------------------------- |
-| **Mesas**          | Agrega hasta 50 mesas activas, con nombre único. Una mesa corriendo no se renombra ni se da de baja.        |
-| **Tarifa**         | Precio por hora, fracción (1 a 60 minutos), tolerancia y mínimo.                                            |
-| **Reloj**          | Inicia y cancela relojes. Cada turno copia la tarifa al iniciar.                                            |
-| **Efectivo**       | Anotas que te pagaron en efectivo; el total se recalcula y tú lo confirmas. **SALE no comprueba el efectivo.** |
-| **Resumen del día**| Cobrado con SALE, efectivo, mesas cerradas y canceladas, por día, hora del centro de México.                |
+| Qué                 | Cómo                                                                                                           |
+| ------------------- | -------------------------------------------------------------------------------------------------------------- |
+| **Mesas**           | Agrega hasta 50 mesas activas, con nombre único. Una mesa corriendo no se renombra ni se da de baja.           |
+| **Tarifa**          | Precio por hora, fracción (1 a 60 minutos), tolerancia y mínimo.                                               |
+| **Reloj**           | Inicia y cancela relojes. Cada turno copia la tarifa al iniciar.                                               |
+| **Efectivo**        | Anotas que te pagaron en efectivo; el total se recalcula y tú lo confirmas. **SALE no comprueba el efectivo.** |
+| **Resumen del día** | Cobrado con SALE, efectivo, mesas cerradas y canceladas, por día, hora del centro de México.                   |
 
 ## Cómo cuenta y cobra
 
@@ -79,20 +79,20 @@ Necesitas [Docker](https://www.docker.com), [Go 1.27](https://go.dev), [Node 24]
 
 ## Comandos
 
-| Comando         | Para qué                                                       |
-| --------------- | -------------------------------------------------------------- |
-| `make dev`      | Levanta SALE y Reloj.                                          |
-| `make check`    | Revisa formato, errores de Go y tipos del navegador.           |
-| `make test`     | Corre las pruebas del servidor.                                |
-| `make conforme` | Revisa el contrato con SALE; necesita `make dev` corriendo.    |
-| `make e2e`      | Prueba pagos completos en un navegador.                        |
-| `make capturas` | Genera las imágenes del README; necesita `make dev` corriendo. |
-| `make audit`    | Revisa vulnerabilidades conocidas en dependencias.             |
-| `make registro` | Registra el módulo ya publicado con la llave que te dio SALE.   |
-| `make publicar` | Publica en Google Cloud con `infra/produccion.env`.              |
+| Comando         | Para qué                                                           |
+| --------------- | ------------------------------------------------------------------ |
+| `make dev`      | Levanta SALE y Reloj.                                              |
+| `make check`    | Revisa formato, errores de Go y tipos del navegador.               |
+| `make test`     | Corre las pruebas del servidor.                                    |
+| `make conforme` | Revisa el contrato con SALE; necesita `make dev` corriendo.        |
+| `make e2e`      | Prueba pagos completos en un navegador.                            |
+| `make capturas` | Genera las imágenes del README; necesita `make dev` corriendo.     |
+| `make audit`    | Revisa vulnerabilidades conocidas en dependencias.                 |
+| `make registro` | Registra el módulo ya publicado con la llave que te dio SALE.      |
+| `make publicar` | Publica en Google Cloud con `infra/produccion.env`.                |
 | `make secreto`  | Guarda en Google Cloud el secreto que te contestó `make registro`. |
-| `make kit`      | Trae la última versión del kit.                                  |
-| `make stop`     | Apaga SALE y borra los datos de prueba.                        |
+| `make kit`      | Trae la última versión del kit.                                    |
+| `make stop`     | Apaga SALE y borra los datos de prueba.                            |
 
 ## Siempre al día
 
