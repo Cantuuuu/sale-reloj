@@ -81,6 +81,7 @@ Revisa las filas que toque tu cambio mientras escribes el código, y agrega aqu�
 |---|---|
 | Leer o cambiar una fila solo por su `id` | Siempre `WHERE install_id = …` también |
 | Creerle al `install_id` de la dirección para algo privado | `AsMerchant`: SALE dice de quién es el pase |
+| Pantalla de cliente o de equipo pública que toma el `install_id` de la dirección (lo vimos en Reloj) | `AsCustomer` / `AsTeam`, y el `install_id` sale del pase |
 | Revisar el pase una vez y guardar la respuesta | Se revisa en cada solicitud: la sesión se puede cerrar |
 
 ### 3. Eventos
