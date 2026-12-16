@@ -19,10 +19,48 @@ async function waitForModule(page: Page, module: string) {
 export async function openCustomerScreen(page: Page, module: string) {
   const qr = await waitForModule(page, module);
   await page.goto(`/p/q/${qr}`);
-  counter += 1;
-  const phone = `55${String(Date.now()).slice(-5)}${String(counter).padStart(3, "0")}`;
-  await page.getByLabel("Tu número de celular").fill(phone);
-  await page.getByRole("button", { name: "Continuar" }).click();
+  const useInBrowser = page.getByRole("button", { name: "Usarla aquí, en el navegador" });
+  if (await useInBrowser.isVisible()) await useInBrowser.click();
+  const phoneInput = page.getByLabel("Tu número de celular");
+  if (await phoneInput.isVisible()) {
+    counter += 1;
+    const phone = `55${String(Date.now()).slice(-5)}${String(counter).padStart(3, "0")}`;
+    await phoneInput.fill(phone);
+    await page.getByRole("button", { name: "Continuar" }).click();
+  } else {
+    await expect(page.locator("iframe")).toBeVisible();
+  }
+  return page.frameLocator("iframe");
+}
+
+async function teamPoint(page: Page, module: string) {
+  const response = await page.request.get("/api/merchant/qrs");
+  if (!response.ok()) return "";
+  const { qrs } = (await response.json()) as { qrs: { id: string; team_modules: string[] }[] };
+  return qrs.find((qr) => qr.team_modules.includes(module))?.id ?? "";
+}
+
+async function waitForTeamModule(page: Page, module: string) {
+  let point = "";
+  const offersIt = async () => {
+    point = await teamPoint(page, module);
+    return point !== "";
+  };
+  await expect.poll(offersIt, { timeout: 30_000 }).toBe(true);
+  return point;
+}
+
+/** Opens the module screen in SALE Cobros. */
+export async function openTeamScreen(page: Page, module: string) {
+  const response = await page.request.post("/api/merchant/login", {
+    data: { email: "dueno@ejemplo.mx", password: "desarrollo" },
+  });
+  expect(response.ok()).toBe(true);
+  const point = await waitForTeamModule(page, module);
+  await page.goto(`/comercio/cobrar/modulo/${module}?qr=${point}`);
+  const useInBrowser = page.getByRole("button", { name: "Usarla aquí, en el navegador" });
+  if (await useInBrowser.isVisible()) await useInBrowser.click();
+  await expect(page.locator("iframe")).toBeVisible();
   return page.frameLocator("iframe");
 }
 
@@ -33,6 +71,21 @@ export async function pay(page: Page) {
   const response = await page.request.post(`${BOARD}/pagar-push`);
   expect(response.ok()).toBe(true);
   await expect(page.getByRole("heading", { name: /Ya pagaste/ })).toBeVisible({ timeout: 15_000 });
+}
+
+/** Envía la propuesta del equipo y la acepta en el banco simulado. */
+export async function payAsTeam(page: Page) {
+  counter += 1;
+  const phone = `56${String(Date.now()).slice(-5)}${String(counter).padStart(3, "0")}`;
+  await page.getByLabel("Celular de tu cliente").fill(phone);
+  await page.getByRole("checkbox", { name: /aceptó recibir este cobro/ }).check();
+  await page.getByRole("button", { name: "Mandar a su banco" }).click();
+  await expect(page.getByRole("heading", { name: "Esperando el pago" })).toBeVisible();
+  const response = await page.request.post(`${BOARD}/pagar-push`);
+  expect(response.ok()).toBe(true);
+  await expect(page.getByRole("heading", { name: "Ya te pagaron" })).toBeVisible({
+    timeout: 15_000,
+  });
 }
 
 /** Entra como el dueño del comercio de ejemplo a la configuración del módulo. */

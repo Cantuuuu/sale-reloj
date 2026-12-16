@@ -21,7 +21,8 @@
   "stores": [
     "Mesas y su estado, separadas por comercio",
     "Tarifa por hora y sus reglas",
-    "Turnos con la tarifa copiada al iniciar, sin datos de quien paga"
+    "Turnos con la tarifa copiada al iniciar",
+    "Cobros propuestos y su pago, con tiempo y total guardados; no almacena datos de quien paga"
   ],
   "external_services": []
 }

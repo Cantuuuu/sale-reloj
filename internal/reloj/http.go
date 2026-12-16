@@ -13,6 +13,8 @@ import (
 func (s *Service) Routes(mux *http.ServeMux) {
 	s.registerScreens(mux)
 	mux.HandleFunc("GET /tables", s.publicTables)
+	mux.HandleFunc("POST /sessions/{id}/charge", s.customerCharge)
+	mux.HandleFunc("POST /team/sessions/{id}/charge", s.teamCharge)
 	mux.HandleFunc("GET /settings/tables", s.sale.AsMerchant(s.log, s.readTables))
 	mux.HandleFunc("POST /settings/tables", s.sale.AsMerchant(s.log, s.addTable))
 	mux.HandleFunc("PUT /settings/tables/{id}", s.sale.AsMerchant(s.log, s.updateTable))
@@ -127,6 +129,36 @@ func (s *Service) saveRate(w http.ResponseWriter, r *http.Request, merchant sale
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Service) customerCharge(w http.ResponseWriter, r *http.Request) {
+	s.proposeCharge(w, r, "customer")
+}
+
+func (s *Service) teamCharge(w http.ResponseWriter, r *http.Request) {
+	s.proposeCharge(w, r, "team")
+}
+
+func (s *Service) proposeCharge(w http.ResponseWriter, r *http.Request, source string) {
+	install, err := sale.InstallID(r)
+	if err != nil {
+		sale.ReplyError(w, http.StatusBadRequest, "No encontramos este comercio.")
+		return
+	}
+	id, err := parseID(r.PathValue("id"))
+	if err != nil {
+		sale.ReplyError(w, http.StatusBadRequest, "No encontramos esa mesa.")
+		return
+	}
+	proposalID, err := s.ProposeCharge(r.Context(), sale.Pass(r), install, id, source)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		sale.ReplyError(w, http.StatusNotFound, "No encontramos esa mesa.")
+	case errors.Is(err, ErrSessionNotRunning):
+		sale.ReplyError(w, http.StatusConflict, "Esa mesa ya no está corriendo.")
+	default:
+		sale.ReplyProposal(w, s.log, proposalID, err)
+	}
 }
 
 func (s *Service) fail(w http.ResponseWriter, err error) {

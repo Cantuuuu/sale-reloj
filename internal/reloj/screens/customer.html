@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="es-MX">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Elige tu mesa</title>
+    <link rel="stylesheet" href="ui/sale.css" />
+    <script type="module" src="running.js"></script>
+  </head>
+  <body data-sale-origin="{{.SaleOrigin}}" data-charge-source="customer">
+    <main class="stack">
+      <header class="stack">
+        <h1>Elige tu mesa</h1>
+        <p class="muted">Selecciona dónde estuviste para ver el tiempo.</p>
+      </header>
+      <p id="loading" class="muted" role="status">Cargando mesas…</p>
+      <p id="problem" class="problem" role="alert" hidden></p>
+      <button id="retry" type="button" hidden>Intentar otra vez</button>
+      <p id="empty" class="card" hidden>No hay mesas corriendo.</p>
+      <ul id="table-list" class="stack" aria-label="Mesas corriendo" aria-busy="true"></ul>
+    </main>
+  </body>
+</html>
