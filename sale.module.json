@@ -3,7 +3,7 @@
   "contract": "1",
   "id": "reloj",
   "name": "Cobro por tiempo",
-  "description": "Controla el tiempo por mesa y calcula cuánto cobrar por él.",
+  "description": "Controla el tiempo de tus mesas, anota el efectivo y resume los pagos del día.",
   "icon": "/icon.png",
   "website": "https://github.com/Cantuuuu/sale-reloj",
   "keywords": [
@@ -13,7 +13,9 @@
     "billar",
     "cibercafé",
     "ludoteca",
-    "renta por hora"
+    "renta por hora",
+    "efectivo",
+    "resumen diario"
   ],
   "business_types": ["services", "sports", "events"],
   "screens": { "customer": "/", "team": "/team", "merchant": "/settings" },
@@ -21,8 +23,8 @@
   "stores": [
     "Mesas y su estado, separadas por comercio",
     "Tarifa por hora y sus reglas",
-    "Turnos con la tarifa copiada al iniciar",
-    "Cobros propuestos y su pago, con tiempo y total guardados; no almacena datos de quien paga"
+    "Turnos por comercio con estado, hora de cierre, total y tarifa copiada; incluye el efectivo anotado por el dueño",
+    "Cobros propuestos y pagos confirmados, con tiempo, total y marca de pago extra; no almacena datos de quien paga"
   ],
   "external_services": []
 }

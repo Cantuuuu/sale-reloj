@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Mesas</title>
     <link rel="stylesheet" href="ui/sale.css" />
+    <link rel="stylesheet" href="settings.css" />
     <script type="module" src="settings.js"></script>
   </head>
   <body class="full merchant" data-sale-origin="{{.SaleOrigin}}">
@@ -13,17 +14,36 @@
         <h1>Controla tus mesas</h1>
         <p class="muted">Agrega mesas y configura cuánto cuesta el tiempo.</p>
       </header>
+      <p id="loading" class="muted" role="status">Cargando configuración…</p>
       <p id="problem" class="problem" role="alert" hidden></p>
       <button id="retry" type="button" hidden>Intentar otra vez</button>
+      <section id="daily-summary" class="stack" aria-labelledby="summary-heading" aria-busy="true">
+        <h2 id="summary-heading">Resumen del día</h2>
+        <nav class="date-navigation" aria-label="Cambiar día del resumen">
+          <button id="previous-day" type="button" aria-label="Día anterior">‹</button>
+          <time id="summary-date"></time>
+          <button id="next-day" type="button" aria-label="Día siguiente">›</button>
+        </nav>
+        <div class="columns" aria-live="polite">
+          <p>SALE: <strong id="summary-sale" data-cents="0">$0.00</strong></p>
+          <p>Efectivo: <strong id="summary-cash" data-cents="0">$0.00</strong></p>
+          <p>Mesas cerradas: <strong id="summary-sessions">0</strong></p>
+          <p>Canceladas: <strong id="summary-cancelled">0</strong></p>
+        </div>
+        <p id="extra-warning" class="problem" role="status" hidden>
+          Llegó un pago de más. Si corresponde, devuélvelo desde tu cuenta de SALE.
+        </p>
+        <ul id="extra-payments" class="stack" aria-label="Pagos de más" hidden></ul>
+      </section>
       <div class="columns">
         <section class="stack">
           <h2>Mesas</h2>
-          <form id="table-form" class="stack">
+          <form id="table-form" class="stack" aria-busy="true">
             <label>
               Nombre de la mesa
-              <input name="name" autocomplete="off" maxlength="30" required />
+              <input name="name" autocomplete="off" maxlength="30" required disabled />
             </label>
-            <button class="primary" type="submit">Agregar mesa</button>
+            <button class="primary" type="submit" disabled>Agregar mesa</button>
           </form>
           <p class="muted">Puedes tener hasta 50 mesas activas.</p>
           <ul id="table-list" class="stack" aria-label="Mesas" aria-busy="true"></ul>
@@ -33,11 +53,11 @@
           <form id="rate-form" class="stack" aria-busy="true">
             <label>
               Precio por hora en pesos
-              <input name="hour" type="number" min="1" max="5000" step="0.01" required />
+              <input name="hour" type="number" min="1" max="5000" step="0.01" required disabled />
             </label>
             <label>
               Fracción en minutos
-              <select name="fraction">
+              <select name="fraction" disabled>
                 <option value="1">1 minuto</option>
                 <option value="5">5 minutos</option>
                 <option value="10">10 minutos</option>
@@ -48,13 +68,13 @@
             </label>
             <label>
               Tolerancia en minutos
-              <input name="tolerance" type="number" min="0" max="59" step="1" value="0" required />
+              <input name="tolerance" type="number" min="0" max="59" step="1" value="0" required disabled />
             </label>
             <label>
               Mínimo en pesos
-              <input name="minimum" type="number" min="0" max="5000" step="0.01" value="0" required />
+              <input name="minimum" type="number" min="0" max="5000" step="0.01" value="0" required disabled />
             </label>
-            <button class="primary" type="submit">Guardar tarifa</button>
+            <button class="primary" type="submit" disabled>Guardar tarifa</button>
           </form>
           <p id="rate-saved" class="muted" role="status" hidden>Tarifa guardada.</p>
         </section>

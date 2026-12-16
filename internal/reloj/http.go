@@ -22,7 +22,9 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /settings/rate", s.sale.AsMerchant(s.log, s.readRate))
 	mux.HandleFunc("PUT /settings/rate", s.sale.AsMerchant(s.log, s.saveRate))
 	mux.HandleFunc("POST /settings/sessions/{id}/cancel", s.sale.AsMerchant(s.log, s.cancelSession))
-	mux.HandleFunc("GET /{script}", s.serveScript)
+	mux.HandleFunc("POST /settings/sessions/{id}/cash", s.sale.AsMerchant(s.log, s.recordCash))
+	mux.HandleFunc("GET /settings/summary", s.sale.AsMerchant(s.log, s.readSummary))
+	mux.HandleFunc("GET /{asset}", s.serveAsset)
 }
 
 func (s *Service) publicTables(w http.ResponseWriter, r *http.Request) {
@@ -131,6 +133,18 @@ func (s *Service) saveRate(w http.ResponseWriter, r *http.Request, merchant sale
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (s *Service) readSummary(w http.ResponseWriter, r *http.Request, merchant sale.Merchant) {
+	summary, err := s.Summary(r.Context(), merchant.InstallID, r.URL.Query().Get("date"))
+	switch {
+	case errors.Is(err, ErrInvalidSummaryDate), errors.Is(err, ErrFutureSummaryDate):
+		sale.ReplyError(w, http.StatusBadRequest, "Elige una fecha válida de hoy o anterior.")
+	case err != nil:
+		s.fail(w, err)
+	default:
+		sale.Reply(w, http.StatusOK, summary)
+	}
+}
+
 func (s *Service) customerCharge(w http.ResponseWriter, r *http.Request) {
 	s.proposeCharge(w, r, "customer")
 }
@@ -177,6 +191,8 @@ func (s *Service) fail(w http.ResponseWriter, err error) {
 		sale.ReplyError(w, http.StatusConflict, "La mesa está corriendo y no se puede cambiar.")
 	case errors.Is(err, ErrInactive):
 		sale.ReplyError(w, http.StatusConflict, "Activa la mesa antes de iniciar el reloj.")
+	case errors.Is(err, ErrSessionNotRunning):
+		sale.ReplyError(w, http.StatusConflict, "Esa mesa ya no está corriendo.")
 	default:
 		s.log.Error("configurar el reloj", "error", err)
 		sale.ReplyError(w, http.StatusInternalServerError, "Algo falló. Intenta otra vez.")

@@ -561,12 +561,13 @@ func TestPaymentPaidClosesSessionFromSavedChargeSnapshot(t *testing.T) {
 	var chargeSource string
 	var chargeEndedAt time.Time
 	var chargeTotal int64
-	if err := m.db.QueryRow(t.Context(), `SELECT source, ended_at, total_cents FROM charges WHERE id = $1 AND install_id = $2`,
-		charge, install).Scan(&chargeSource, &chargeEndedAt, &chargeTotal); err != nil {
+	var extra bool
+	if err := m.db.QueryRow(t.Context(), `SELECT source, ended_at, total_cents, extra FROM charges WHERE id = $1 AND install_id = $2`,
+		charge, install).Scan(&chargeSource, &chargeEndedAt, &chargeTotal, &extra); err != nil {
 		t.Fatal(err)
 	}
-	if chargeSource != "customer" {
-		t.Errorf("charge source = %q, want customer", chargeSource)
+	if chargeSource != "customer" || extra {
+		t.Errorf("charge source = %q, extra = %v; want customer and not extra", chargeSource, extra)
 	}
 	payment := uuid.New()
 	receiver := m.receiver(t)
@@ -609,6 +610,229 @@ func TestPaymentPaidClosesSessionFromSavedChargeSnapshot(t *testing.T) {
 	if status != "paid" || !endedAt.Valid || !endedAt.Time.Equal(chargeEndedAt) ||
 		total != chargeTotal || paidTwice {
 		t.Errorf("session after payment: status=%q ended=%v total=%d paid_twice=%v", status, endedAt, total, paidTwice)
+	}
+}
+
+func TestCashClosureRechecksTotalAndScopesInstall(t *testing.T) {
+	m := newModule(t)
+	owner, other := uuid.New(), uuid.New()
+	ownerTable := addTable(t, m, owner, "Mesa 1")
+	otherTable := addTable(t, m, other, "Mesa 2")
+	saveRate(t, m, owner, reloj.Rate{HourCents: 6000, FractionMinutes: 15})
+	saveRate(t, m, other, reloj.Rate{HourCents: 6000, FractionMinutes: 15})
+	ownerSession := startTable(t, m, owner, ownerTable)
+	otherSession := startTable(t, m, other, otherTable)
+	path := "/settings/sessions/" + ownerSession.String() + "/cash"
+
+	m.core.SignIn(nil)
+	if w := m.do(http.MethodPost, path, `{"amount_cents":1500}`); w.Code != http.StatusUnauthorized {
+		t.Fatalf("sin pase pudo anotar efectivo: %d %s", w.Code, w.Body)
+	}
+
+	w := m.as(owner, http.MethodPost, path, `{"amount_cents":1499}`)
+	var conflict struct {
+		AmountCents int64  `json:"amount_cents"`
+		Error       string `json:"error"`
+	}
+	if w.Code != http.StatusConflict || json.Unmarshal(w.Body.Bytes(), &conflict) != nil ||
+		conflict.AmountCents != 1500 || conflict.Error != "El total cambió a $15.00. Revísalo y confirma." {
+		t.Fatalf("el total desactualizado no pidió confirmación: %d %s", w.Code, w.Body)
+	}
+
+	var status string
+	if err := m.db.QueryRow(t.Context(), `SELECT status FROM sessions WHERE install_id = $1 AND id = $2`,
+		owner, ownerSession).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "running" {
+		t.Fatalf("un total desactualizado cerró la sesión: %q", status)
+	}
+
+	if w := m.as(owner, http.MethodPost, "/settings/sessions/"+otherSession.String()+"/cash", `{"amount_cents":1500}`); w.Code != http.StatusNotFound {
+		t.Errorf("el comercio encontró una sesión ajena: %d %s", w.Code, w.Body)
+	}
+
+	if w := m.as(owner, http.MethodPost, path, `{"amount_cents":1500}`); w.Code != http.StatusNoContent {
+		t.Fatalf("cerrar en efectivo: %d %s", w.Code, w.Body)
+	}
+	var endedAt pgtype.Timestamptz
+	var total int64
+	if err := m.db.QueryRow(t.Context(), `
+		SELECT status, ended_at, total_cents FROM sessions WHERE install_id = $1 AND id = $2`,
+		owner, ownerSession).Scan(&status, &endedAt, &total); err != nil {
+		t.Fatal(err)
+	}
+	if status != "cash" || !endedAt.Valid || total != 1500 {
+		t.Errorf("cierre en efectivo = status %q, ended %v, total %d", status, endedAt, total)
+	}
+	var charges int
+	if err := m.db.QueryRow(t.Context(), `SELECT count(*) FROM charges WHERE install_id = $1 AND session_id = $2`,
+		owner, ownerSession).Scan(&charges); err != nil {
+		t.Fatal(err)
+	}
+	if charges != 0 {
+		t.Errorf("el cierre en efectivo creó %d cargos SALE", charges)
+	}
+
+	if err := m.db.QueryRow(t.Context(), `SELECT status FROM sessions WHERE install_id = $1 AND id = $2`,
+		other, otherSession).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "running" {
+		t.Errorf("la sesión de otro comercio cambió a %q", status)
+	}
+}
+
+func TestLatePaymentAfterCashClosureMarksChargeExtra(t *testing.T) {
+	m := newModule(t)
+	install := uuid.New()
+	table := addTable(t, m, install, "Mesa 1")
+	session := startTable(t, m, install, table)
+	charge := proposeSessionCharge(t, m, "customer", session, install)
+	if _, err := m.db.Exec(t.Context(), `
+		UPDATE sessions SET status = 'cash', ended_at = now(), total_cents = 1500
+		WHERE install_id = $1 AND id = $2`, install, session); err != nil {
+		t.Fatal(err)
+	}
+
+	if status := sendPaid(t, m, install, charge, uuid.New(), "evt_reloj_paid_after_cash"); status != http.StatusNoContent {
+		t.Fatalf("payment.paid después del cierre en efectivo: %d", status)
+	}
+	var extra, paidTwice bool
+	var status string
+	if err := m.db.QueryRow(t.Context(), `
+		SELECT c.extra, s.status, s.paid_twice
+		FROM charges c JOIN sessions s ON s.install_id = c.install_id AND s.id = c.session_id
+		WHERE c.install_id = $1 AND c.id = $2`, install, charge).
+		Scan(&extra, &status, &paidTwice); err != nil {
+		t.Fatal(err)
+	}
+	if !extra || status != "cash" || !paidTwice {
+		t.Errorf("pago extra: extra=%v status=%q paid_twice=%v", extra, status, paidTwice)
+	}
+}
+
+func TestDailySummaryUsesCDMXBoundariesAndIsolatesInstall(t *testing.T) {
+	m := newModule(t)
+	install, other := uuid.New(), uuid.New()
+	location, err := time.LoadLocation("America/Mexico_City")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousDay := time.Now().In(location).AddDate(0, 0, -1)
+	dayStart := time.Date(previousDay.Year(), previousDay.Month(), previousDay.Day(), 0, 0, 0, 0, location)
+	date := dayStart.Format("2006-01-02")
+
+	paidTable := addTable(t, m, install, "Mesa SALE")
+	cashTable := addTable(t, m, install, "Mesa efectivo")
+	cancelledTable := addTable(t, m, install, "Mesa cancelada")
+	nextDayTable := addTable(t, m, install, "Mesa madrugada")
+	otherTable := addTable(t, m, other, "Mesa ajena")
+	paidSession := startTable(t, m, install, paidTable)
+	cashSession := startTable(t, m, install, cashTable)
+	cancelledSession := startTable(t, m, install, cancelledTable)
+	nextDaySession := startTable(t, m, install, nextDayTable)
+	otherSession := startTable(t, m, other, otherTable)
+
+	paidAt := dayStart.Add(23*time.Hour + 59*time.Minute)
+	nextDayPaidAt := dayStart.AddDate(0, 0, 1).Add(time.Minute)
+	cashEndedAt := dayStart.Add(23*time.Hour + 50*time.Minute)
+	cancelledAt := dayStart.Add(23*time.Hour + 59*time.Minute)
+	for _, session := range []struct {
+		install uuid.UUID
+		id      uuid.UUID
+		status  string
+		endedAt time.Time
+		total   int64
+	}{
+		{install, paidSession, "paid", paidAt, 1200},
+		{install, cashSession, "cash", cashEndedAt, 2500},
+		{install, cancelledSession, "cancelled", cancelledAt, 0},
+		{install, nextDaySession, "paid", nextDayPaidAt, 3400},
+		{other, otherSession, "paid", paidAt, 9900},
+	} {
+		if _, err := m.db.Exec(t.Context(), `
+			UPDATE sessions SET started_at = $3::timestamptz - interval '1 hour', status = $4,
+				ended_at = $3, total_cents = $5
+			WHERE install_id = $1 AND id = $2`,
+			session.install, session.id, session.endedAt, session.status, session.total); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	insertCharge := func(owner, session uuid.UUID, cents int64, paid time.Time, extra bool) {
+		t.Helper()
+		if _, err := m.db.Exec(t.Context(), `
+			INSERT INTO charges (id, install_id, session_id, source, ended_at, minutes, fractions,
+				total_cents, payment_id, paid_at, extra)
+			VALUES ($1, $2, $3, 'customer', $4, 1, 1, $5, $6, $4, $7)`,
+			uuid.New(), owner, session, paid, cents, uuid.New(), extra); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insertCharge(install, paidSession, 1200, paidAt, false)
+	insertCharge(install, nextDaySession, 3400, nextDayPaidAt, false)
+	insertCharge(install, cashSession, 500, paidAt, true)
+	insertCharge(other, otherSession, 9900, paidAt, false)
+
+	type summary struct {
+		Date          string `json:"date"`
+		SaleCents     int64  `json:"sale_cents"`
+		CashCents     int64  `json:"cash_cents"`
+		Sessions      int64  `json:"sessions"`
+		Cancelled     int64  `json:"cancelled"`
+		ExtraCents    int64  `json:"extra_cents"`
+		ExtraPayments []struct {
+			TableName   string `json:"table_name"`
+			Time        string `json:"time"`
+			AmountCents int64  `json:"amount_cents"`
+		} `json:"extra_payments"`
+	}
+	w := m.as(install, http.MethodGet, "/settings/summary?date="+date, "")
+	var got summary
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &got) != nil {
+		t.Fatalf("resumen del día: %d %s", w.Code, w.Body)
+	}
+	if got.Date != date || got.SaleCents != 1200 || got.CashCents != 2500 ||
+		got.Sessions != 2 || got.Cancelled != 1 || got.ExtraCents != 500 {
+		t.Errorf("resumen del día = %+v", got)
+	}
+	if len(got.ExtraPayments) != 1 || got.ExtraPayments[0].TableName != "Mesa efectivo" ||
+		got.ExtraPayments[0].Time != "23:59" || got.ExtraPayments[0].AmountCents != 500 {
+		t.Errorf("pagos extra = %+v", got.ExtraPayments)
+	}
+
+	w = m.as(other, http.MethodGet, "/settings/summary?date="+date, "")
+	var otherSummary summary
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &otherSummary) != nil ||
+		otherSummary.SaleCents != 9900 || otherSummary.CashCents != 0 || otherSummary.ExtraCents != 0 {
+		t.Errorf("resumen de otro comercio: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestDailySummaryDefaultsToTodayAndRejectsInvalidOrFutureDates(t *testing.T) {
+	m := newModule(t)
+	install := uuid.New()
+	location, err := time.LoadLocation("America/Mexico_City")
+	if err != nil {
+		t.Fatal(err)
+	}
+	today := time.Now().In(location).Format("2006-01-02")
+
+	w := m.as(install, http.MethodGet, "/settings/summary", "")
+	var out struct {
+		Date string `json:"date"`
+	}
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &out) != nil || out.Date != today {
+		t.Errorf("fecha predeterminada = %d %s, quiero %s", w.Code, w.Body, today)
+	}
+	for _, date := range []string{
+		"no-es-fecha",
+		time.Now().In(location).AddDate(0, 0, 1).Format("2006-01-02"),
+	} {
+		if w := m.as(install, http.MethodGet, "/settings/summary?date="+date, ""); w.Code != http.StatusBadRequest {
+			t.Errorf("aceptó fecha inválida o futura %q: %d %s", date, w.Code, w.Body)
+		}
 	}
 }
 
@@ -655,6 +879,14 @@ func TestSecondPaidChargeMarksSessionPaidTwice(t *testing.T) {
 		t.Errorf("session after second payment: status=%q ended=%v total=%d paid_twice=%v",
 			status, sessionEndedAt, sessionTotal, paidTwice)
 	}
+	var extra bool
+	if err := m.db.QueryRow(t.Context(), `SELECT extra FROM charges WHERE install_id = $1 AND id = $2`,
+		install, second).Scan(&extra); err != nil {
+		t.Fatal(err)
+	}
+	if !extra {
+		t.Error("second payment was not marked extra")
+	}
 }
 
 func TestPaymentAfterCancellationMarksPaidTwiceWithoutReopeningSession(t *testing.T) {
@@ -678,16 +910,18 @@ func TestPaymentAfterCancellationMarksPaidTwiceWithoutReopeningSession(t *testin
 	var endedAt pgtype.Timestamptz
 	var total int64
 	var paidTwice bool
+	var extra bool
 	if err := m.db.QueryRow(t.Context(), `
-		SELECT status, ended_at, total_cents, paid_twice
-		FROM sessions WHERE install_id = $1 AND id = $2`, install, session).
-		Scan(&status, &endedAt, &total, &paidTwice); err != nil {
+		SELECT s.status, s.ended_at, s.total_cents, s.paid_twice, c.extra
+		FROM sessions s JOIN charges c ON c.install_id = s.install_id AND c.session_id = s.id
+		WHERE s.install_id = $1 AND s.id = $2`, install, session).
+		Scan(&status, &endedAt, &total, &paidTwice, &extra); err != nil {
 		t.Fatal(err)
 	}
 	if status != "cancelled" || !endedAt.Valid || !endedAt.Time.Equal(cancelledAt.Time) ||
-		total != 0 || !paidTwice {
-		t.Errorf("session after late payment: status=%q ended=%v total=%d paid_twice=%v",
-			status, endedAt, total, paidTwice)
+		total != 0 || !paidTwice || !extra {
+		t.Errorf("session after late payment: status=%q ended=%v total=%d paid_twice=%v extra=%v",
+			status, endedAt, total, paidTwice, extra)
 	}
 }
 
